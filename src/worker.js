@@ -23,6 +23,7 @@ export default {
     try {
       if (u.pathname === '/ws') { if (req.headers.get('upgrade') !== 'websocket') return json({ error: 'WebSocket krävs.' }, 426); const me = tok && await acc.session(tok); if (!me) return json({ error: 'Logga in igen.' }, 401); const h = new Headers(req.headers); h.set('x-user', me.id); h.set('x-nick', encodeURIComponent(me.nick)); h.set('x-admin', me.admin ? '1' : '0'); h.set('x-mode', mode); h.set('x-sess', await sha(tok)); h.delete('cookie'); return world(mode).fetch(new Request(req.url, { headers: h })); }
       if (u.pathname === '/api/me') { const me = tok && await acc.session(tok); return json({ me: me || null, live }); }
+      if (u.pathname === '/api/kurser') return json(live ? await world('LIVE').market() : { on: false });
       if (req.method !== 'POST') return json({ error: 'Finns inte.' }, 404); if (+(req.headers.get('content-length') || 0) > 4000) return json({ error: 'För stor begäran.' }, 413);
       const b = await req.json().catch(() => null); if (!b || typeof b !== 'object') return json({ error: 'Ogiltig begäran.' }, 400); const ip = req.headers.get('cf-connecting-ip') || 'lokal';
       if (u.pathname === '/api/register' || u.pathname === '/api/login') { const r = await (u.pathname.endsWith('register') ? acc.register(b, ip) : acc.login(b, ip)); return r.error ? json(r, r.status || 400) : json({ me: r.me }, 200, { 'set-cookie': cookie(r.token, secure) }); }
@@ -73,6 +74,8 @@ export class World extends DurableObject {
   }
   // Sparar bara det som ändrats, allt i samma transaktion
   // Riktiga kurser: högst en hämtning per intervall, och bara när den svenska börsen har öppet (plus en stund efter stängning)
+  // Öppen status för kurshämtningen. Visar inga kurser.
+  async market() { this.load('LIVE'); this.schedule(); await this.quotes(); const s = this.W.se; return { on: this.env.QUOTES !== 'off', antal: Object.keys(s?.q || {}).length, hamtad: s?.at || null, senaste: Math.max(0, ...Object.values(s?.q || {}).map(q => q.ts)) || null, fel: s?.err || null }; }
   async quotes() {
     const W = this.W; if (W?.mode !== 'LIVE' || !W.se || this.qb || this.env.QUOTES === 'off') return; const now = Date.now(), gap = Math.max(1, Number(this.env.QUOTES_MINUTES) || 5) * 60000 * (W.se.err ? 3 : 1); if (now - (W.se.try || 0) < gap || !(isOpen(now) || isOpen(now - 1800000) || !Object.keys(W.se.q).length)) return;
     W.se.try = now; this.qb = true; try { const r = await fetchQuotes(W.se.file); applyQuotes(this.W, r.quotes, 'Nasdaq', Date.now()); this.W.se.file = r.last; this.save(); this.push(); } catch (e) { console.error('Kurser', String(e?.message || e)); this.W.se.err = 'Kurserna kunde inte hämtas just nu.'; } finally { this.qb = false; }
