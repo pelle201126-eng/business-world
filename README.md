@@ -39,8 +39,7 @@ Ange din mejladress och skapa sedan kontot i spelet direkt. Mejladresser verifie
 |---|---|
 | `ADMIN_EMAIL` | Kontot som får återställa hela demovärlden |
 | `LIVE_OPEN` | `true` öppnar LIVE-världen. Ändras i `wrangler.jsonc` |
-| `QUOTES_KEY` | Nyckel till kurstjänsten (hemlighet). Utan den är handeln med riktiga aktier stängd |
-| `QUOTES_PROVIDER` | Kurstjänst, just nu `eodhd` |
+| `QUOTES` | `nasdaq` hämtar riktiga kurser, `off` stänger av |
 | `QUOTES_MINUTES` | Minuter mellan hämtningarna |
 
 ## DEMO och LIVE
@@ -52,13 +51,11 @@ Båda lägena kör samma spelmotor. Skillnaden ligger i `src/engine/config.js`.
 
 ## Riktiga aktier
 
-I LIVE kan spelare handla 43 svenska aktier för spelpengar. Kurserna hämtas från en extern tjänst när Stockholmsbörsen har öppet. En order görs på den första kursen som har satts *efter* att ordern lades, så att ingen kan utnyttja att kurserna är fördröjda. Spelet hittar aldrig på kurser för riktiga bolag.
+I LIVE kan spelare handla 43 svenska aktier för spelpengar. Kurserna kommer från [Nasdaqs öppna avslutsfiler](https://tradereports.nasdaq.com/shares/trade-reports/post-trade) och är 15 minuter fördröjda. En order görs på den första kursen som har satts *efter* att ordern lades, så att ingen kan utnyttja fördröjningen. Spelet hittar aldrig på kurser för riktiga bolag.
 
-```bash
-npx wrangler secret put QUOTES_KEY
-```
+Nasdaq tillåter gratis användning som inte är kommersiell. Ska spelet ta betalt eller visa reklam behövs kontakt med dataeurope@nasdaq.com först.
 
-Kontrollera först att avtalet med kurstjänsten tillåter visning för andra. Utdelningar och automatisk hantering av aktiesplittar finns inte än. En aktie pausas om kursen ändras ovanligt mycket.
+Utdelningar och automatisk hantering av aktiesplittar finns inte än. En aktie pausas om kursen ändras ovanligt mycket.
 
 ## Börsnotering
 
