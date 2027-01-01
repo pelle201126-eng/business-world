@@ -1,0 +1,20 @@
+{
+  "name": "business-world",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild client/app.js --bundle --minify --format=esm --outfile=public/app.js",
+    "dev": "npm run build && wrangler dev",
+    "test": "node --test test/engine.test.js test/balance.test.js",
+    "test:online": "node --test test/online.test.js",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^6.0.2",
+    "esbuild": "^0.28.2",
+    "htm": "^3.1.1",
+    "preact": "^11.3.0",
+    "wrangler": "^4.177.0"
+  }
+}
