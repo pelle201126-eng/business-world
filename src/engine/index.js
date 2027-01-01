@@ -20,7 +20,7 @@ export function perform(W, pid, name, args) {
   if (args.cid && Object.hasOwn(W.companies, args.cid)) K.flush(W, W.companies[args.cid]); return K.act[name](W, p, args) ?? {};
 }
 const SH = { bills: ['due'], decls: ['due'], recv: ['due'], loanOffers: ['exp'], camps: ['start', 'until'], leads: ['exp'], orders: ['by'], boosts: ['until'], votes: ['exp'], leases: ['until'] };
-function shift(W, c, dt, ms) { for (const k in SH) for (const x of c[k]) for (const f of SH[k]) x[f] += dt; for (const d of Object.values(c.deals)) d.until += dt; for (const s of c.staff) if (s.sick) s.sick += dt; for (const e of c.ev) e.exp += ms; c.evAt += ms; for (const q of W.procs) if (q.cid === c.id) { q.due += ms; q.start += ms; } }
+function shift(W, c, dt, ms) { for (const k in SH) for (const x of c[k]) for (const f of SH[k]) x[f] += dt; if (c.vh) c.vh.due += dt; for (const d of Object.values(c.deals)) d.until += dt; for (const s of c.staff) if (s.sick) s.sick += dt; for (const e of c.ev) e.exp += ms; c.evAt += ms; for (const q of W.procs) if (q.cid === c.id) { q.due += ms; q.start += ms; } }
 export function step(W) {
   const g = CFG[W.mode], dt = g.dt, per = d => W.n % R(d / dt) === 0; W.n++; W.clock += g.stepMs; W.day = W.n * dt; const newDay = per(1), month = per(30), year = per(360);
   for (const p of Object.values(W.players)) if (p.on) p.seen = W.clock;

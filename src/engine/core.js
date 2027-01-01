@@ -60,6 +60,9 @@ export const noteCo = (W, c, t, kind) => { for (const pid of Object.keys(c.membe
 export function news(W, t, cat = 'Ekonomi') { W.news.unshift({ id: nid(W, 'w'), t, cat, day: W.day }); if (W.news.length > 50) W.news.length = 50; }
 export const audit = (W, who, what) => W._audit.push({ day: R(W.day), who, what: String(what).slice(0, 300) });
 
+// Brev från spelets myndigheter: bv = registret, sv = skatten
+export function letter(W, c, from, t, x) { (c.mail ||= []).unshift({ id: nid(W, 'p'), from, t, x, day: R(W.day), by: pick(W, ['Lena Ek', 'Mats Holm', 'Sofia Berg', 'Daniel Ström', 'Amina Norén']), nr: `${from === 'bv' ? 'R' : 'S'}${String(W.seq).padStart(6, '0')}` }); if (c.mail.length > 40) c.mail.length = 40; }
+
 // ---------- tidsmotor ----------
 export function addProc(W, kind, dur, d) {
   const [a, b] = Array.isArray(dur) ? dur : cfg(W).proc[dur];
@@ -78,6 +81,7 @@ export function post(W, c, txt, lines, ref = '', by = 'System') {
   if (s !== 0) throw new Error(`Obalanserad verifikation (${s}): ${txt} ${JSON.stringify(L)}`);
   for (const [a, n] of L) {
     c.acc[a] = (c.acc[a] || 0) + n;
+    if (a === 3001 || a === 3040) c.mon.sal = (c.mon.sal || 0) - (ref === 'bokslut' ? 0 : n);
     if (a >= 3000 && ref !== 'bokslut') { if (a < 4000 || (a >= 8200 && a < 8400)) c.mon.rev -= n; else c.mon.cost += n; }
   }
   const v = { cid: c.id, n: ++c.vn, day: R(W.day), t: txt, l: L, ref, by };
@@ -109,7 +113,7 @@ export function charge(W, c, net, a, txt, { vat = true } = {}) {
 }
 export const income = (W, c, amt, a, txt) => post(W, c, txt, [[1930, amt], [a, -amt]], 'insättning');
 export function flush(W, c) {
-  const u = c.u; if (!u) return; c.u = null;
+  const u = c.u; if (!u) return; c.u = null; u.vat = R(u.vat);
   const cashIn = u.rev + u.vat - u.fee - R(u.fee * VAT) - u.ship - R(u.ship * VAT), fv = R(u.fee * VAT) + R(u.ship * VAT);
   if (u.rev) post(W, c, `Dagskassa: ${u.n} sålda`, [[1930, cashIn], [6570, u.fee], [5710, u.ship], [2641, fv], [3001, -(u.rev - u.srv)], [3040, -u.srv], [2611, -u.vat]], 'dagskassa');
   if (u.cogs) post(W, c, 'Kostnad för sålda varor', [[4010, u.cogs], [1460, -u.cogs]], 'lager');

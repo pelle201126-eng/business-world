@@ -18,6 +18,24 @@ const TAXN = { f: 'F-skatt', vat: 'Momsregistrering', emp: 'Arbetsgivarregistrer
 act.applyTax = (W, p, a) => { const c = co(W, p, a, 'bank'); need(own(TAXN, a.kind), 'Okänd ansökan.'); need(!c.tax[a.kind], 'Redan ansökt.'); c.tax[a.kind] = 1; K.addProc(W, 'tax', a.kind === 'f' ? 'ftax' : a.kind, { cid: c.id, k: a.kind, label: TAXN[a.kind] }); };
 on.tax = (W, q) => { const c = W.companies[q.cid]; if (!c) return; if (!q.late && K.chance(W, .1)) { K.addProc(W, 'tax', 'kompl', { cid: c.id, k: q.k, late: 1, label: TAXN[q.k] + ' (granskas)' }); return noteCo(W, c, `Skatteverket granskar ansökan om ${TAXN[q.k].toLowerCase()} lite extra.`, 'warn'); } c.tax[q.k] = 2; noteCo(W, c, `${TAXN[q.k]} är godkänd.`, 'good'); };
 
+// Samlad företagsregistrering: F-skatt, moms och arbetsgivare i samma ansökan
+act.taxReg = (W, p, a) => {
+  const c = co(W, p, a, 'bank'), ks = ['f', 'vat', 'emp'].filter(k => a[k] && !c.tax[k]); need(ks.length, 'Välj minst en registrering som inte redan är gjord.'); need(a.signed === true, 'Ansökan måste skrivas under.'); need(!c.taxq, 'Besvara Skatteverkets fråga först.');
+  const rev = int(a.rev, 0, 1e9, 'Beräknad omsättning'), profit = int(a.profit, 0, 1e9, 'Beräknat överskott'); need(profit <= rev, 'Överskottet kan inte vara större än omsättningen.'); if (ks.includes('f')) c.pre = { rev, profit, mon: R(profit * (c.form === 'AB' ? CORP_TAX : EF_TAX) / 12) };
+  for (const k of ks) c.tax[k] = 1; K.addProc(W, 'taxreg', 'ftax', { cid: c.id, k: 'reg', ks, label: 'Företagsregistrering hos Skatteverket' }); K.letter(W, c, 'sv', 'Vi har tagit emot din anmälan', `Ansökan gäller ${ks.map(k => TAXN[k].toLowerCase()).join(', ')}. Registreringen är kostnadsfri.`);
+};
+on.taxreg = (W, q) => {
+  const c = W.companies[q.cid]; if (!c || c.status !== 'active') return;
+  if (!q.late && (c.pre?.rev === 0 || K.chance(W, .2))) { c.taxq = { ks: q.ks, t: 'Visa att du bedriver näringsverksamhet. Beskriv hur du ska få kunder och vad du har köpt in eller planerar att köpa in.' }; K.letter(W, c, 'sv', 'Vi behöver fler uppgifter', c.taxq.t); return noteCo(W, c, 'Skatteverket har en fråga om er registrering.', 'warn'); }
+  for (const k of q.ks) c.tax[k] = 2; K.letter(W, c, 'sv', 'Beslut om registrering', `${c.name} är ${[q.ks.includes('f') && 'godkänt för F-skatt', q.ks.includes('vat') && 'registrerat för moms', q.ks.includes('emp') && 'registrerat som arbetsgivare'].filter(Boolean).join(', ')}.${q.ks.includes('vat') ? ' Moms redovisas varje månad.' : ''}${q.ks.includes('f') && c.pre?.mon ? ` Den preliminära skatten är ${kr(c.pre.mon)} i månaden.` : ''}`); noteCo(W, c, 'Skatteverket har godkänt registreringen.', 'good');
+};
+act.taxAnswer = (W, p, a) => { const c = co(W, p, a, 'bank'); need(c.taxq, 'Det finns ingen fråga att svara på.'); K.text(a.text, 20, 400, 'Svaret'); const ks = c.taxq.ks; c.taxq = null; K.addProc(W, 'taxreg', 'kompl', { cid: c.id, k: 'reg', ks, late: 1, label: 'Skatteverket läser ditt svar' }); };
+act.changePre = (W, p, a) => { const c = co(W, p, a, 'book'), n = int(a.profit, 0, 1e9, 'Beräknat överskott'); need(c.tax.f === 2, 'Kräver F-skatt.'); c.pre = { ...(c.pre || {}), profit: n, mon: R(n * (c.form === 'AB' ? CORP_TAX : EF_TAX) / 12) }; K.letter(W, c, 'sv', 'Beslut om preliminär skatt', `Den preliminära skatten är från och med nu ${kr(c.pre.mon)} i månaden.`); };
+// Skattekonto
+act.taxDeposit = (W, p, a) => { const c = co(W, p, a, 'bank'); K.hasBank(c); const n = int(a.amount, 1, 1e12); need(K.cash(c) >= n, 'Pengarna räcker inte.'); post(W, c, 'Inbetalning till skattekontot', [[1630, n], [1930, -n]], 'bank', p.nick); tlog(W, c, 'Inbetalning', n); };
+act.taxWithdraw = (W, p, a) => { const c = co(W, p, a, 'bank'); K.hasBank(c); const n = int(a.amount, 1, 1e12); need(K.acc(c, 1630) >= n, 'Så mycket finns inte på skattekontot.'); need(!c.decls.some(d => d.due < W.day), 'Det finns förfallna deklarationer. Lämna dem först.'); post(W, c, 'Utbetalning från skattekontot', [[1930, n], [1630, -n]], 'bank', p.nick); tlog(W, c, 'Utbetalning', -n); };
+const tlog = (W, c, t, n) => { (c.taxlog ||= []).unshift({ day: R(W.day), t, n, bal: K.acc(c, 1630) }); if (c.taxlog.length > 40) c.taxlog.length = 40; };
+
 // ---------- kredit ----------
 export function score(W, c) {
   const eq = K.equity(c), assets = Math.max(1, K.sumAcc(c, 1000, 1999)), L = K.ltm(c), own = Object.keys(c.members).map(id => W.players[id]).filter(Boolean);
@@ -68,13 +86,22 @@ act.bookReceipt = (W, p, a) => { const c = co(W, p, a, 'book'), q = c.kvitton.fi
 
 // ---------- skattedeklarationer ----------
 act.fileTax = (W, p, a) => { const c = co(W, p, a, 'book'), d = c.decls.find(d => d.id === a.id); need(d, 'Deklarationen är redan klar.'); fileDecl(W, c, d, p.nick); };
+// Den ifyllda blanketten jämförs med bokföringen. Första felet ger en fråga, andra ger skattetillägg.
+act.fileForm = (W, p, a) => {
+  const c = co(W, p, a, 'book'), d = c.decls.find(d => d.id === a.id); need(d?.tr, 'Deklarationen är redan inlämnad.'); need(a.signed === true, 'Deklarationen måste skrivas under.'); const b = a.boxes || {}, wrong = Object.keys(d.tr).filter(k => { const v = Number(b[k]); need(Number.isInteger(v), `Fält ${k} måste vara ett heltal.`); return Math.abs(v - d.tr[k]) > 1; });
+  if (wrong.length && !d.q) { d.q = 1; K.letter(W, c, 'sv', 'Fråga om din deklaration', `Uppgifterna i fält ${wrong.join(', ')} för ${d.per} stämmer inte med våra kontrolluppgifter. Rätta och lämna in igen. Blir det fel igen kan du få skattetillägg.`); return { q: 1, wrong }; }
+  if (wrong.length) { const miss = wrong.reduce((s, k) => s + Math.abs(Number(b[k]) - d.tr[k]) * (k === '10' || k === '48' || k === '487' || k === '497' ? 1 : 0), 0), x = R(Math.min(miss, Math.abs(dnet(d)) + 5000) * .2); d.late += x; K.letter(W, c, 'sv', 'Beslut om skattetillägg', `Deklarationen för ${d.per} var fortfarande fel. Vi har rättat den${x ? ` och beslutat om skattetillägg på ${kr(x)}` : ''}.`); fileDecl(W, c, d, p.nick); return { fixed: 1, x }; }
+  fileDecl(W, c, d, p.nick); return { done: 1 };
+};
+export const dnet = d => (d.vat || 0) + (d.ag || 0) + (d.tax || 0) + (d.pre || 0) + (d.late || 0);
 function fileDecl(W, c, d, by, force) {
-  const net = d.vat + d.ag + d.tax + d.late; need(force || net <= 0 || K.avail(c) >= net, `Det saknas pengar. Att betala: ${kr(net)}. Du kan begära anstånd.`);
-  const L = [[2650, d.vat], [2710, d.pt], [2731, d.ag - d.pt], [2512, d.tax], [6990, d.late]];
-  if (force) { c.bills.push({ id: nid(W, 'f'), to: 'Kronofogden', amt: net, due: W.day + 6, t: 'Restförd skatt' }); L.push([2440, -net]); } else L.push([1930, -net]);
-  post(W, c, `${d.tax ? 'Inkomstskatt' : 'Moms- och arbetsgivardeklaration'} ${d.per}`, L, 'deklaration', by); c.decls = c.decls.filter(x => x !== d); (c.taxlog ||= []).unshift({ day: R(W.day), t: d.per + (force ? ' (restförd)' : ''), n: -net }); if (c.taxlog.length > 24) c.taxlog.length = 24;
+  const net = dnet(d), sk = net > 0 && !force ? Math.min(net, Math.max(0, K.acc(c, 1630))) : 0; need(force || net <= 0 || K.avail(c) + sk >= net, `Det saknas pengar. Att betala: ${kr(net)}. Du kan begära anstånd.`);
+  const L = [[2650, d.vat], [2710, d.pt], [2731, d.ag - d.pt], [2512, d.tax], [2518, d.pre || 0], [6990, d.late]];
+  if (force) { c.bills.push({ id: nid(W, 'f'), to: 'Kronofogden', amt: net, due: W.day + 6, t: 'Restförd skatt' }); L.push([2440, -net]); } else if (net < 0 && c.formal) L.push([1630, -net]); else L.push([1630, -sk], [1930, -(net - sk)]);
+  post(W, c, `${KN[d.kind] || (d.tax ? 'Inkomstskatt' : 'Moms- och arbetsgivardeklaration')} ${d.per}`, L, 'deklaration', by); c.decls = c.decls.filter(x => x !== d); if (net > sk && !force) tlog(W, c, 'Inbetalning', net - sk); tlog(W, c, `${KN[d.kind] || 'Skatt'} ${d.per}${force ? ' (restförd)' : ''}`, -net); if (force) K.letter(W, c, 'sv', 'Skulden har lämnats till Kronofogden', `${kr(net)} för ${d.per} är obetalt och har lämnats för indrivning.`);
 }
-act.deferTax = (W, p, a) => { const c = co(W, p, a, 'book'), d = c.decls.find(d => d.id === a.id); need(d, 'Finns inte.'); need(!d.def, 'Ni har redan fått anstånd en gång.'); d.def = 1; d.due = Math.max(d.due, W.day) + 30; d.late += R(Math.max(0, d.vat + d.ag + d.tax) * .02); };
+const KN = { moms: 'Momsdeklaration', agi: 'Arbetsgivardeklaration', ink: 'Inkomstdeklaration', fsk: 'Preliminär skatt' };
+act.deferTax = (W, p, a) => { const c = co(W, p, a, 'book'), d = c.decls.find(d => d.id === a.id); need(d, 'Finns inte.'); need(!d.def, 'Ni har redan fått anstånd en gång.'); d.def = 1; d.due = Math.max(d.due, W.day) + 30; d.late += R(Math.max(0, dnet(d)) * .02); K.letter(W, c, 'sv', 'Beslut om anstånd', `Du får anstånd med ${d.per} i 30 dagar. Ränta tillkommer.`); };
 
 // ---------- löner och månadsskifte ----------
 export const wageOf = s => s.w;
@@ -91,15 +118,19 @@ export function monthEnd(W, c) {
   const inv = K.acc(c, 1220) + K.acc(c, 1229); if (inv > 0) { const d = Math.min(inv, Math.max(1, R(K.acc(c, 1220) / 60))); post(W, c, 'Avskrivning inventarier', [[7830, d], [1229, -d]], 'plan'); }
   if (c.props.length) { const b = K.acc(c, 1110), d = R(b * .02 / 12); if (d > 0) post(W, c, 'Avskrivning byggnader', [[7830, d], [1110, -d]], 'plan'); }
   // moms + arbetsgivare
-  const vat = -(K.acc(c, 2611) + K.acc(c, 2641)); if (K.acc(c, 2611) || K.acc(c, 2641)) post(W, c, 'Momsavstämning', [[2611, -K.acc(c, 2611)], [2641, -K.acc(c, 2641)], [2650, -vat]], 'moms');
-  if (vat || c.pt) { c.decls.push({ id: nid(W, 'd'), per: `månad ${R(W.day / 30)}`, vat, pt: c.pt, ag: c.ag + c.pt, tax: 0, late: 0, due: W.day + 20 }); if (!c.auto.tax) noteCo(W, c, `Ny skattedeklaration: ${vat + c.ag + c.pt >= 0 ? 'att betala' : 'att få tillbaka'} ${kr(Math.abs(vat + c.ag + c.pt))}.`, 'tax'); }
+  const u10 = -K.acc(c, 2611), u48 = K.acc(c, 2641), vat = -(K.acc(c, 2611) + K.acc(c, 2641)); if (K.acc(c, 2611) || K.acc(c, 2641)) post(W, c, 'Momsavstämning', [[2611, -K.acc(c, 2611)], [2641, -K.acc(c, 2641)], [2650, -vat]], 'moms');
+  const per = `månad ${R(W.day / 30)}`, D = o => { const d = { id: nid(W, 'd'), per, vat: 0, pt: 0, ag: 0, tax: 0, late: 0, due: W.day + 20, ...o }; c.decls.push(d); if (!c.auto.tax) noteCo(W, c, `${KN[d.kind]} för ${d.per} ska lämnas inom 20 dagar: ${dnet(d) >= 0 ? 'att betala' : 'att få tillbaka'} ${kr(Math.abs(dnet(d)))}.`, 'tax'); };
+  if (vat || u10 || u48) { const sal = c.mon.sal || 0, ab = c.markets.length > 1, dom = ab ? Math.min(sal, R(u10 * 4)) : sal; D({ kind: 'moms', vat, tr: { '05': dom, ...(ab ? { 36: sal - dom } : {}), 10: u10, 48: u48, 49: vat } }); }
+  if (c.pt) D({ kind: 'agi', pt: c.pt, ag: c.ag + c.pt, tr: { 487: c.ag, 497: c.pt }, rows: [...c.staff.map(s => [s.name, s.w]), ...Object.entries(c.members).filter(([, m]) => m.salary).map(([id, m]) => [W.players[id]?.nick ?? 'Ägare', m.salary])].slice(0, 70) });
+  if (c.formal && c.pre?.mon > 0 && c.tax.f === 2) D({ kind: 'fsk', pre: c.pre.mon });
   if (c.bank?.ok && c.stats.sold > 0 && c.kvitton.length < 4 && K.chance(W, .7)) { const [t, right, base] = K.pick(W, KVITTON), amt = R(base * K.between(W, .7, 1.6)); if (K.avail(c) > amt * 3) { post(W, c, t + ' (ej konterat)', [[2999, amt], [1930, -amt]], 'kvitto'); c.kvitton.push({ id: nid(W, 'k'), t, amt, right }); } }
   const core = c.mon.rev - c.mon.cost - (c.mon.xfer || 0) - (c.mon.once || 0);
   c.hist.push({ m: R(W.day / 30), rev: c.mon.rev, cost: c.mon.cost, res: c.mon.rev - c.mon.cost, core, xr: c.mon.xrev || 0, cash: K.cash(c), val: 0 }); if (c.hist.length > 36) c.hist.shift(); c.mon = { rev: 0, cost: 0 }; c.hist.at(-1).val = valuation(W, c);
 }
 export function yearEnd(W, c) {
   const res = K.result(c), t = Math.max(0, R(res * (c.form === 'AB' ? CORP_TAX : EF_TAX))), rev = -K.sumAcc(c, 3000, 3999);
-  if (t) { post(W, c, 'Skatt på årets resultat', [[8910, t], [2512, -t]], 'bokslut'); c.decls.push({ id: nid(W, 'd'), per: `år ${R(W.day / 360)}`, vat: 0, pt: 0, ag: 0, tax: t, late: 0, due: W.day + 40 }); }
+  const paid = K.acc(c, 2518); if (t) post(W, c, 'Skatt på årets resultat', [[8910, t], [2512, -t]], 'bokslut'); if (paid) post(W, c, 'Avräkning preliminär skatt', [[2512, paid], [2518, -paid]], 'bokslut');
+  if (t || paid) c.decls.push({ id: nid(W, 'd'), kind: 'ink', per: `år ${R(W.day / 360)}`, vat: 0, pt: 0, ag: 0, tax: t - paid, late: 0, due: W.day + 40, slut: t, paid, tr: { Överskott: Math.max(0, res) } });
   const L = []; let s = 0; for (const k in c.acc) if (k >= 3000 && c.acc[k]) { L.push([+k, -c.acc[k]]); s += c.acc[k]; } L.push([2091, s]); if (K.acc(c, 2013)) { L.push([2013, -K.acc(c, 2013)], [2091, K.acc(c, 2013)]); } post(W, c, `Bokslut år ${R(W.day / 360)}`, L, 'bokslut');
   c.reports.unshift({ y: R(W.day / 360), rev, res, tax: t, eq: K.equity(c), assets: K.sumAcc(c, 1000, 1999), staff: c.staff.length }); if (c.reports.length > 8) c.reports.pop(); noteCo(W, c, `Årsbokslutet för ${c.name} är klart. Resultat ${kr(res)}, skatt ${kr(t)}.`, res >= 0 ? 'good' : 'warn');
   if ((c.errs || 0) > 2) { charge(W, c, 2500, 6530, 'Rättning av felkonterade kvitton', {}); noteCo(W, c, 'Revisorn hittade flera felkonterade kvitton och tog betalt för att rätta dem.', 'warn'); } c.errs = 0;
@@ -112,9 +143,10 @@ export function dailyFinance(W, c, dt) {
     if (W.day > b.due + 15 && b.late === 1) { b.late = 2; c.rep -= 5; noteCo(W, c, `${b.to} har skickat skulden på ${kr(b.amt)} till inkasso.`, 'bad'); }
   }
   for (const d of [...c.decls]) {
-    const net = d.vat + d.ag + d.tax + d.late; if ((c.auto.tax && (net <= 0 || K.avail(c) >= net))) { fileDecl(W, c, d, 'Ekonom'); continue; }
-    if (W.day > d.due && !d.w) { d.w = 1; d.late += 625; noteCo(W, c, `Deklarationen för ${d.per} är försenad. Förseningsavgift 625 kr.`, 'bad'); } if (W.day > d.due + 25) { if (net <= 0 || K.avail(c) >= net) fileDecl(W, c, d, 'Skatteverket'); else { fileDecl(W, c, d, 'Skatteverket', true); c.rep -= 6; noteCo(W, c, 'Obetald skatt har gått till Kronofogden.', 'bad'); } }
+    const net = dnet(d), can = net <= 0 || K.avail(c) + Math.max(0, K.acc(c, 1630)) >= net; if (c.auto.tax && can) { fileDecl(W, c, d, 'Ekonom'); continue; }
+    if (W.day > d.due && !d.w) { d.w = 1; const fee = d.kind === 'fsk' ? R(Math.max(0, net) * .012) : 625; d.late += fee; if (c.formal) K.letter(W, c, 'sv', d.kind === 'fsk' ? 'Påminnelse om obetald skatt' : 'Beslut om förseningsavgift', d.kind === 'fsk' ? `Den preliminära skatten för ${d.per} är inte betald. Ränta tillkommer.` : `Deklarationen för ${d.per} har inte kommit in i tid. Förseningsavgiften är 625 kronor.`); noteCo(W, c, `${KN[d.kind] || 'Deklarationen'} för ${d.per} är försenad. ${kr(fee)} tillkommer.`, 'bad'); } if (W.day > d.due + 25) { if (can) fileDecl(W, c, d, 'Skatteverket'); else { fileDecl(W, c, d, 'Skatteverket', true); c.rep -= 6; noteCo(W, c, 'Obetald skatt har gått till Kronofogden.', 'bad'); } }
   }
+  if (c.vh && !c.vh.done && W.day > c.vh.due) { c.vh.due = W.day + 30; c.vh.n = (c.vh.n || 0) + 1; if (c.vh.n === 1) K.letter(W, c, 'bv', 'Påminnelse: verklig huvudman', 'Anmälan har inte kommit in inom fyra veckor. Anmäl inom 30 dagar för att slippa vite.'); else { charge(W, c, 2500, 6990, 'Vite: verklig huvudman', { vat: false }); K.letter(W, c, 'bv', 'Beslut om vite', 'Anmälan saknas fortfarande. Vitet är 2 500 kronor.'); } noteCo(W, c, 'Verklig huvudman är inte anmäld.', 'warn'); }
   for (const r of [...c.recv]) if (W.day >= r.due) {
     if (r.out === 'ok' || (r.out === 'late' && W.day >= r.due + r.ld)) { post(W, c, `Inbetalning ${r.to}`, [[1930, r.amt], [1510, -r.amt]], 'bankgiro'); c.recv = c.recv.filter(x => x !== r); }
     else if (!r.w) { r.w = 1; noteCo(W, c, `${r.to} har inte betalat fakturan på ${kr(r.amt)}.`, 'warn'); } else if (r.out === 'bad' && W.day > r.due + 45) writeOff(W, c, r);

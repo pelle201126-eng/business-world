@@ -1,7 +1,7 @@
 export const ACCOUNTS = {
   1110: 'Byggnader', 1220: 'Inventarier', 1229: 'Ack. avskrivningar', 1350: 'Andelar i andra företag', 1460: 'Lager', 1480: 'Förskott till leverantörer',
-  1510: 'Kundfordringar', 1790: 'Förutbetalda kostnader', 1930: 'Företagskonto', 2013: 'Egna uttag', 2081: 'Aktiekapital', 2091: 'Balanserat resultat', 2093: 'Erhållna tillskott', 2097: 'Överkursfond',
-  2350: 'Banklån', 2440: 'Leverantörsskulder', 2512: 'Beräknad skatt', 2611: 'Utgående moms 25 %', 2641: 'Ingående moms', 2650: 'Momsredovisning', 2710: 'Personalskatt', 2731: 'Arbetsgivaravgifter', 2999: 'OBS-konto (ej konterat)',
+  1510: 'Kundfordringar', 1630: 'Skattekonto', 1790: 'Förutbetalda kostnader', 1930: 'Företagskonto', 2013: 'Egna uttag', 2081: 'Aktiekapital', 2091: 'Balanserat resultat', 2093: 'Erhållna tillskott', 2097: 'Överkursfond',
+  2350: 'Banklån', 2440: 'Leverantörsskulder', 2512: 'Beräknad skatt', 2518: 'Betald preliminärskatt', 2611: 'Utgående moms 25 %', 2641: 'Ingående moms', 2650: 'Momsredovisning', 2710: 'Personalskatt', 2731: 'Arbetsgivaravgifter', 2999: 'OBS-konto (ej konterat)',
   3001: 'Försäljning', 3040: 'Försäljning tjänster', 3911: 'Hyresintäkter', 3970: 'Vinst vid avyttring', 3990: 'Övriga intäkter', 4010: 'Kostnad sålda varor', 4990: 'Lagersvinn', 5010: 'Lokalhyra', 5170: 'Fastighetskostnader',
   5410: 'Förbrukningsinventarier', 5420: 'Programvaror', 5615: 'Leasing', 5710: 'Frakter', 5810: 'Resekostnader', 5910: 'Marknadsföring', 6110: 'Kontorsmaterial', 6351: 'Kundförluster', 6530: 'Redovisning & rådgivning', 6570: 'Bankkostnader', 6580: 'Juridik', 6990: 'Övriga kostnader',
   7010: 'Löner', 7510: 'Arbetsgivaravgifter', 7830: 'Avskrivningar', 7970: 'Förlust vid avyttring', 8210: 'Utdelning på andelar', 8310: 'Ränteintäkter', 8410: 'Räntekostnader', 8910: 'Skatt på årets resultat',

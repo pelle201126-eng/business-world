@@ -81,7 +81,7 @@ export function marketStep(W, dt) {
 }
 function sell(W, c, pid, n, price, xs, shipX) {
   const P = PRODUCTS[pid], i = c.inv[pid], sv = P.t === 'service', q = sv ? .8 : i.ql, ret = Math.min(n, K.sround(W, n * P.r * (1.55 - q) * (1 + xs * .4))), net = n - ret, rev = net * price;
-  const u = c.u ||= { rev: 0, srv: 0, vat: 0, n: 0, fee: 0, ship: 0, cogs: 0, dir: 0, at: W.day }; u.rev += rev; if (sv) u.srv += rev; u.vat += R(rev * (1 - xs) * VAT); u.n += net;
+  const u = c.u ||= { rev: 0, srv: 0, vat: 0, n: 0, fee: 0, ship: 0, cogs: 0, dir: 0, at: W.day }; u.rev += rev; if (sv) u.srv += rev; u.vat += rev * (1 - xs) * VAT; u.n += net;
   if (!sv) { const fee = Object.keys(c.channels).reduce((a, k) => a + CHANNELS[k].fee * CHANNELS[k].vis, 0) / (Object.keys(c.channels).reduce((a, k) => a + CHANNELS[k].vis, 0) || 1); u.fee += R(rev * fee); u.ship += R((n + ret) * P.f * shipX * W.macro.energy); const out = n - Math.floor(ret / 2), v = out >= i.q ? i.v : R(i.v * out / i.q); i.q -= out; i.v -= v; u.cogs += v; }
   else if (P.c) u.dir += R(n * P.c * (P.cat === 'Tjänster' ? W.macro.energy : 1));
   c.offers[pid].sold += net; c.stats.sold += net; c.stats.returns += ret; c.brand = Math.min(100, c.brand + net * .0005 * (q > .6 ? 1 : .3)); c.rep = clamp(c.rep + n * (q - .7) * .012, 0, 100);

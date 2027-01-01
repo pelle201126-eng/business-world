@@ -14,6 +14,16 @@ export function blank(W, o) {
 const memberCount = c => Object.keys(c.members).length;
 export const nameTaken = (W, n) => Object.values(W.companies).some(c => c.name.toLowerCase() === n.toLowerCase() && c.status !== 'konkurs' && c.status !== 'avslutat') || W.ai.some(a => a.name.toLowerCase() === n.toLowerCase());
 
+// Namnjämförelse: samma namn utan AB, mellanslag och skiljetecken räknas som upptaget
+const norm = n => n.toLowerCase().replace(/\b(ab|aktiebolag|handelsbolag|hb)\b/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+const dist = (a, b) => { let r = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(q[j - 1] + 1, r[j] + 1, r[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); r = q; } return r[b.length]; };
+export function nameState(W, name, form, self) {
+  const n = norm(name), all = [...Object.values(W.companies).filter(c => c !== self && !['konkurs', 'avslutat', 'sålt'].includes(c.status)).map(c => c.name), ...W.ai.map(a => a.name), ...Object.values(W.stocks).map(s => s.name)];
+  if (form === 'AB' && !/(^|\s)(ab|aktiebolag)(\s|$)/i.test(name)) return { ok: false, t: 'Namnet på ett aktiebolag måste innehålla ordet aktiebolag eller förkortningen AB.' };
+  if (n.length < 3) return { ok: false, t: 'Namnet är för kort för att kunna skilja sig från andra.' }; if (/^(sverige|svenska?|handel|firma|f[öo]retag|bolag)$/.test(n)) return { ok: false, t: 'Namnet är för allmänt. Det behöver kunna skiljas från andra företag.' };
+  const same = all.find(x => norm(x) === n); if (same) return { ok: false, t: `Namnet kan förväxlas med ${same}, som redan är registrerat.` }; const near = n.length > 4 && all.find(x => Math.abs(norm(x).length - n.length) < 2 && dist(norm(x), n) === 1); return near ? { ok: true, near, t: `Namnet liknar ${near}. Handläggaren kan komma att begära ett annat namn.` } : { ok: true, t: 'Inget hinder hittades i registret.' };
+}
+act.checkName = (W, p, a) => nameState(W, text(a.name, 2, 40, 'Företagsnamnet'), a.form);
 act.createCompany = (W, p, a) => {
   const name = text(a.name, 2, 40, 'Företagsnamnet'), form = a.form; need(own(FEES, form), 'Välj bolagsform.'); need(own(INDUSTRIES, a.industry), 'Välj bransch.');
   need(!nameTaken(W, name), 'Det företagsnamnet är upptaget.'); need(own(CITIES, a.seat), 'Välj säte.');
@@ -27,11 +37,14 @@ act.createCompany = (W, p, a) => {
   need(form !== 'HB' || partners.length || mother, 'Ett handelsbolag behöver minst två ägare. Lägg till en medgrundare.');
   const sum = capital + partners.reduce((s, x) => s + x.cap, 0);
   need(form !== 'AB' || sum >= MIN_AB, `Ett aktiebolag kräver minst ${kr(MIN_AB)} i aktiekapital.`);
+  const F = a.formal ? { dep: text(a.formal.dep, 0, 60, 'Suppleantens namn'), sign: ['ensam', 'tillsammans'].includes(a.formal.sign) ? a.formal.sign : 'ensam', year: '0101–1231', day: R(W.day), shares: 1000 } : null;
+  if (F) { const ns = nameState(W, name, form); need(ns.ok, ns.t); need(a.signed === true, 'Ansökan måste skrivas under.'); if (form === 'AB') { need(a.bank === 'nordvik' || a.bank === 'malar' || a.bank === 'fjord' || a.bank === 'eken', 'Välj vilken bank som ska utfärda bankintyget.'); need(F.dep.length >= 2, 'En styrelse med färre än tre ledamöter måste ha minst en suppleant.'); } }
   const fee = FEES[form];
   if (mother) { need(K.can(W, p.id, mother, 'vd'), 'Du kan inte företräda moderbolaget.'); need(mother.status === 'active' && form === 'AB', 'Dotterbolag måste vara aktiebolag och moderbolaget aktivt.'); need(K.avail(mother) >= capital + fee, 'Moderbolaget har inte råd.'); post(W, mother, `Bildande av ${name}`, [[1350, capital], [6990, fee], [1930, -capital - fee]], 'avtal', p.nick); }
   else { need(p.cash >= capital + fee, `Du behöver ${kr(capital + fee)} privat (inklusive avgift ${kr(fee)}). Du har ${kr(p.cash)}.`); p.cash -= capital + fee; }
   const c = blank(W, { name, form, industry: a.industry, desc: text(a.desc, 0, 300, 'Beskrivningen'), seat: a.seat, escrow: capital });
   W.companies[c.id] = c;
+  c.formal = F; c.capital = sum; if (F && form === 'AB') c.wantBank = a.bank;
   const T = 1000; c.owners[mother ? 'c:' + mother.id : 'p:' + p.id] = rest * T / 100;
   c.members[p.id] = { role: 'vd', board: true, sign: true, salary: 0 };
   c.founders = { [p.id]: mother ? 0 : capital }; c.motherCap = mother ? { id: mother.id, n: capital } : null; c.parentCost = mother ? capital : 0; c.fee = fee;
@@ -42,24 +55,37 @@ act.createCompany = (W, p, a) => {
   return { cid: c.id };
 };
 function submit(W, c) {
+  if (c.formal && c.form === 'EF') { c.status = 'active'; c.born = W.day; K.letter(W, c, 'sv', 'Välkommen som företagare', `Din enskilda firma ${c.name} har startat. En enskild firma behöver inte registreras hos Bolagsverket. Gör en företagsregistrering här för F-skatt och moms innan du börjar sälja.`); return noteCo(W, c, `${c.name} har startat. Nästa steg: företagsregistrering hos Skatteverket.`, 'good'); }
+  if (c.wantBank && !c.cert) { K.addProc(W, 'intyg', 'bank', { cid: c.id, label: `Bankintyg för ${c.name}` }); return noteCo(W, c, 'Aktiekapitalet är insatt. Banken utfärdar ett bankintyg.'); }
+  if (c.formal) K.letter(W, c, 'bv', 'Vi har tagit emot din ansökan', `Ansökan om att registrera ${c.name} har kommit in och avgiften är betald. Du får ett nytt brev när ärendet är klart eller om något saknas.`);
   c.case = { st: 'inskickad', nr: `${1000 + W.seq}/${26 + Math.floor(W.day / 360)}`, log: [{ day: R(W.day), t: 'Ansökan om registrering mottagen.' }], ask: null };
   addReg(W, c); noteCo(W, c, `${c.name}: registreringen är inskickad till Bolagsverket (simulerat).`);
 }
 const addReg = (W, c, d = 'reg') => K.addProc(W, 'reg', d, { cid: c.id, label: `Registrering av ${c.name}` });
-const ASKS = { desc: 'Verksamhetsbeskrivningen är för allmän. Beskriv med minst 20 tecken vad företaget ska göra.', intyg: 'Intyg om insatt kapital saknas. Bifoga bankintyget.', styrelse: 'Uppgift om styrelsesuppleant saknas. Ange namn på suppleant.' };
+on.intyg = (W, q) => { const c = W.companies[q.cid]; if (c?.status !== 'forming') return; c.cert = { day: R(W.day), bank: c.wantBank }; noteCo(W, c, 'Bankintyget är klart och skickat till Bolagsverket.', 'good'); submit(W, c); };
+const ASKS = { name: 'Företagsnamnet är för likt ett annat registrerat namn. Ange ett nytt namn.', firma: 'Det framgår inte vem som får teckna firman. Förklara med en mening.', desc: 'Verksamhetsbeskrivningen är för allmän. Beskriv med minst 20 tecken vad företaget ska göra.', intyg: 'Intyg om insatt kapital saknas. Bifoga bankintyget.', styrelse: 'Uppgift om styrelsesuppleant saknas. Ange namn på suppleant.' };
 on.reg = (W, q) => {
   const c = W.companies[q.cid]; if (!c || c.status !== 'forming') return;
   const k = c.case, log = t => k.log.push({ day: R(W.day), t });
-  if (!k.tried) { k.tried = 1; const ask = c.desc.length < 20 ? 'desc' : K.chance(W, .22) ? (c.form === 'AB' ? K.pick(W, ['intyg', 'styrelse']) : null) : null;
-    if (ask) { k.st = 'komplettering'; k.ask = ask; k.askText = ASKS[ask]; log('Begäran om komplettering: ' + ASKS[ask]); return noteCo(W, c, `${c.name}: Bolagsverket begär komplettering.`, 'warn'); }
+  if (!k.tried) { k.tried = 1; const ask = c.desc.length < 20 ? 'desc' : c.formal ? (nameState(W, c.name, c.form, c).near ? 'name' : K.chance(W, .15) ? 'firma' : null) : K.chance(W, .22) ? (c.form === 'AB' ? K.pick(W, ['intyg', 'styrelse']) : null) : null;
+    if (ask) { k.st = 'komplettering'; k.ask = ask; k.askText = ASKS[ask]; log('Begäran om komplettering: ' + ASKS[ask]); if (c.formal) K.letter(W, c, 'bv', 'Komplettera din ansökan', ASKS[ask] + ' Svara i ärendet. Svarar du inte kan ansökan avskrivas.'); return noteCo(W, c, `${c.name}: Bolagsverket begär komplettering.`, 'warn'); }
     if (K.chance(W, .1)) { log('Handläggningen tar längre tid än väntat.'); k.st = 'försenad'; noteCo(W, c, `${c.name}: handläggningen är försenad.`); return addReg(W, c, 'kompl'); } }
   k.st = 'godkänd'; log('Företaget är registrerat.'); c.status = 'active'; c.born = W.day; c.orgnr = `55${9000 + W.seq % 1000}-${1000 + K.irnd(W, 0, 8999)}`;
-  noteCo(W, c, `${c.name} är registrerat. Nästa steg: öppna företagskonto.`, 'good'); news(W, `${c.name} har registrerats i ${c.seat}.`, 'Företag');
+  if (c.formal) { K.letter(W, c, 'bv', 'Företaget är registrerat', `${c.name} är registrerat med organisationsnummer ${c.orgnr}. Registreringsbeviset finns bland dina handlingar. Anmäl verklig huvudman inom fyra veckor.`); c.vh = { due: W.day + 28, done: 0 }; }
+  if (c.cert) { c.bank = { id: c.cert.bank, ok: false }; on.bank(W, { cid: c.id, late: 1 }); }
+  noteCo(W, c, `${c.name} är registrerat. Nästa steg: ${c.cert ? 'företagsregistrering hos Skatteverket' : 'öppna företagskonto'}.`, 'good'); news(W, `${c.name} har registrerats i ${c.seat}.`, 'Företag');
 };
 act.answerCase = (W, p, a) => {
   const c = co(W, p, a, 'vd', { active: false }), k = c.case; need(k?.st === 'komplettering', 'Det finns inget att komplettera.');
-  const t = text(a.text, k.ask === 'desc' ? 20 : 2, 300, 'Svaret'); if (k.ask === 'desc') c.desc = t;
+  const t = text(a.text, k.ask === 'desc' ? 20 : 2, 300, 'Svaret'); if (k.ask === 'desc') c.desc = t; if (k.ask === 'name') { need(t.length <= 40, 'Högst 40 tecken.'); const ns = nameState(W, t, c.form, c); need(ns.ok && !ns.near, ns.t); c.name = t; }
   k.log.push({ day: R(W.day), t: 'Komplettering inskickad: ' + t.slice(0, 80) }); k.st = 'granskas'; k.ask = null; addReg(W, c, 'kompl');
+};
+// Verklig huvudman: alla fysiska personer som äger eller kontrollerar mer än 25 procent
+export function beneficial(W, c, f = 1, out = {}, depth = 0) { const T = K.totalShares(c); for (const [h, n] of Object.entries(c.owners)) { const s = f * n / T; if (h[0] === 'p' && h !== 'public') out[h.slice(2)] = (out[h.slice(2)] || 0) + s; else if (h[0] === 'c' && depth < 5 && W.companies[h.slice(2)]) beneficial(W, W.companies[h.slice(2)], s, out, depth + 1); } return out; }
+act.reportOwners = (W, p, a) => {
+  const c = co(W, p, a, 'vd'); need(c.vh && !c.vh.done, 'Anmälan är redan gjord.'); K.hasBank(c); const right = Object.entries(beneficial(W, c)).filter(([, s]) => s > .25).map(([id]) => id).sort(), got = [...new Set(Array.isArray(a.ids) ? a.ids.map(String) : [])].sort();
+  if (right.join() !== got.join()) { c.vh.bad = (c.vh.bad || 0) + 1; K.letter(W, c, 'bv', 'Anmälan om verklig huvudman stämmer inte', 'Uppgifterna stämmer inte med aktieboken. Alla som äger eller kontrollerar mer än 25 procent ska anmälas, och ingen annan. Gör om anmälan.'); return { ok: false }; }
+  K.pay(W, c, 250, 6990, 'Anmälan av verklig huvudman', { vat: false, ref: 'kvitto', by: p.nick }); c.vh.done = 1; c.vh.ids = got; K.letter(W, c, 'bv', 'Verklig huvudman är registrerad', got.length ? `Registrerade: ${got.map(id => W.players[id]?.nick).join(', ')}.` : 'Företaget har anmält att det saknar verklig huvudman.'); return { ok: true };
 };
 act.cancelCompany = (W, p, a) => { const c = co(W, p, a, 'vd', { active: false }); need(c.status === 'forming', 'Företaget är redan registrerat.'); dissolve(W, c, 'Registreringen återkallades.'); };
 function dissolve(W, c, why) {
@@ -210,7 +236,7 @@ function clear(W, c, st) {
   if (c.sym) { delete W.stocks[c.sym]; for (const o of [...Object.values(W.players), ...Object.values(W.companies)]) delete o.holdings[c.sym]; }
 }
 function realise(W, c) { // säljer allt och betalar skulder, returnerar överskott (kan vara negativt)
-  K.flush(W, c); let got = K.cash(c) + R(K.stockValue(c) * .45) + R((K.acc(c, 1220) + K.acc(c, 1229)) * .4) + R(K.acc(c, 1510) * .7) + R(K.acc(c, 1480) * .2);
+  K.flush(W, c); let got = K.cash(c) + R(K.stockValue(c) * .45) + R((K.acc(c, 1220) + K.acc(c, 1229)) * .4) + R(K.acc(c, 1510) * .7) + R(K.acc(c, 1480) * .2) + K.acc(c, 1630);
   for (const id of c.props) got += R((W.props.find(x => x.id === id)?.val || 0) * .88);
   for (const [s, h] of Object.entries(c.holdings)) got += R(h.q * (W.stocks[s]?.px || 0) * .97);
   for (const o of Object.values(W.companies)) { const n = o.owners['c:' + c.id]; if (n) { got += R(valuation(W, o) * n / K.totalShares(o) * .6); delete o.owners['c:' + c.id]; o.owners.public = (o.owners.public || 0) + n; } }
