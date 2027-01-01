@@ -1,0 +1,22 @@
+import { createWorld, step, audit, view, addPlayer, perform, GameError, worth } from '../src/engine/index.js';
+import { PRODUCTS, SUPPLIERS, KVITTON } from '../src/engine/data.js';
+export const tryDo = (W, p, n, a) => { try { return perform(W, p, n, a) || true; } catch (e) { if (!(e instanceof GameError)) throw e; return null; } };
+export const run = (W, n, f) => { for (let i = 0; i < n; i++) { step(W); f?.(i); } };
+// En rimligt duktig spelare som klickar ungefär en gång var fjärde sekund
+export function bot(W, pid, { ind = 'ehandel', log } = {}) {
+  addPlayer(W, pid, 'Bot ' + pid); const D = (n, a) => tryDo(W, pid, n, a); D('privLoan', { amount: 30000 });
+  const r = D('createCompany', { name: 'Bolag ' + pid, form: 'AB', industry: ind, desc: 'Säljer utvalda produkter till privatpersoner på nätet.', seat: 'Uppsala', capital: 45000 }); const cid = r.cid;
+  const service = { konsult: 'konsulttimme', programvara: 'licens', logistik: 'transport' }[ind];
+  return i => {
+    const c = W.companies[cid]; if (!c || i % 2) return; if (c.status === 'konkurs') return; if (c.case?.ask) D('answerCase', { cid, text: 'Styrelsesuppleant är Karin Berg, intyg bifogas här.' }); if (c.status !== 'active') return;
+    if (!c.bank) D('openBank', { cid, bank: 'eken' }); for (const k of ['f', 'vat', 'emp']) if (!c.tax[k]) D('applyTax', { cid, kind: k }); if (!c.bank?.ok) return;
+    if (!service && !c.channels.marknadsplats) D('channel', { cid, ch: 'marknadsplats' }); if (!service && !c.channels.webbshop) D('channel', { cid, ch: 'webbshop' });
+    if (c.tax.f === 2 && c.tax.vat === 2) { if (service && !c.offers[service]) D('setPrice', { cid, pid: service, price: PRODUCTS[service].p }); else if (!service) for (const p in c.inv) if (!c.offers[p] && PRODUCTS[p].t === 'good') D('setPrice', { cid, pid: p, price: Math.round(PRODUCTS[p].p * W.macro.price * .98) }); }
+    const A = c.acc[1930] || 0; for (const e of c.ev) D('event', { cid, id: e.id, i: 0 }); for (const d of c.decls) D('fileTax', { cid, id: d.id }); for (const b of c.bills) if (b.due < W.day + 3) D('payBill', { cid, id: b.id }); for (const l of c.leads) if (c.inv[l.pid]?.q >= l.qty || service) D('lead', { cid, id: l.id }); for (const k of c.kvitton) D('bookReceipt', { cid, id: k.id, acct: k.right }); for (const r of c.recv) if (r.w && !r.ch) D('chase', { cid, id: r.id });
+    if (!service) { const list = ['horlurar', 'flaska', 'lampa', 'klocka', 'hudvard', 'matta', 'sneakers', 'kaffe', 'bryggare', 'ryggsack', 'byggsats', 'hogtalare', 'plad', 'hantlar', 'bar', 'fon', 'tshirt', 'bradspel', 'laddare', 'platta', 'skrivbord'].slice(0, 2 + Math.floor(A / 25000) + Object.keys(c.offers).length); for (const p of list) { const q = c.inv[p]?.q || 0, rate = Math.max(.7, c.offers[p]?.avg || 0); if (q < rate * 16 && !c.po.some(x => x.pid === p)) { const s = Object.entries(SUPPLIERS).filter(([k, s]) => k !== 'goldport' && s.cats.includes(PRODUCTS[p].cat)).sort((a, b) => a[1].lvl - b[1].lvl).find(([k, s]) => s.min < A * .45 || s.terms === 'n30'); if (s) { const un = PRODUCTS[p].c * s[1].lvl; const need = Math.max(Math.ceil(s[1].min / un * 1.1), Math.round(rate * 28)); if (need * un < A * .6) D('buy', { cid, sid: s[0], pid: p, qty: need }); } } } }
+    if (A > 14000 && c.camps.length < 2 && Object.keys(c.offers).length) D('campaign', { cid, type: i % 3 ? 'google' : 'social', size: Math.min(10, Math.max(1, Math.floor(A / 60000))) });
+    const n = r => c.staff.filter(s => s.role === r).length, sum = Object.values(c.offers).reduce((a, o) => a + o.avg, 0), want = A > (service ? 90000 : 120000) && (service ? (c.offers[service]?.miss ? 'tekniker' : null) : sum > 7 + n('lager') * 35 ? 'lager' : !n('ekonom') ? 'ekonom' : !n('saljare') ? 'saljare' : !n('marknad') ? 'marknad' : null); if (c.cands) D('hire', { cid, id: [...c.cands].sort((a, b) => b.skill / b.w - a.skill / a.w)[0]?.id ?? 'none' }); else if (want && c.staff.length < 30) D('recruit', { cid, role: want });
+    if (c.hist.length === 2 && !c.loans.length && i % 30 === 0) D('applyLoan', { cid, bank: 'malar', amount: 100000, months: 24 }); for (const o of c.loanOffers) D('loanOffer', { cid, id: o.id, what: 'yes' });
+    if (log && i % 60 === 0) log(`d${Math.round(W.day)} kassa ${A} månad ${c.hist.at(-1)?.rev}/${c.hist.at(-1)?.core} varumärke ${Math.round(c.brand)} rykte ${Math.round(c.rep)} anst ${c.staff.length} netto ${worth(W, W.players[pid]).total} ev ${c.evN || 0}`);
+  };
+}
