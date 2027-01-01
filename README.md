@@ -47,6 +47,15 @@ Båda lägena kör samma spelmotor. Skillnaden ligger i `src/engine/config.js`.
 - **DEMO:** en speldag är 4 sekunder. Registrering tar cirka 10 sekunder och en börsnotering några minuter. När alla ägare varit borta i två minuter pausas företaget, så att det inte går i konkurs över natten. Resten av världen fortsätter i långsam takt.
 - **LIVE:** en speldag är ett dygn. Företag pausas aldrig. Läget är avstängt från början, är testat i motorn men inte speltestat över längre tid.
 
+## Myndigheterna i spelet
+
+Under **Myndigheter** finns Bolagsregistret och Skattekontoret, spelets egna versioner av Bolagsverket och Skatteverket. Stegen följer verkligheten i förenklad form:
+
+- **Aktiebolag:** namnkontroll, ägare, styrelse och suppleant, bankintyg, stiftelseurkund, bolagsordning, registrering och anmälan av verklig huvudman inom fyra veckor.
+- **Skatt:** samlad företagsregistrering, preliminär skatt, skattekonto, momsdeklaration (fält 05, 10, 48 och 49), arbetsgivardeklaration och inkomstdeklaration.
+
+Utseendet är med flit eget och märkt som spel, så att sidorna inte kan förväxlas med de riktiga. Behåll den märkningen om du ändrar designen.
+
 ## Teknik
 
 - **Klient:** Preact och vanlig CSS, byggd med esbuild.
@@ -61,6 +70,7 @@ Det här ersätter Next.js, NestJS, PostgreSQL, Redis och BullMQ från den urspr
 | `src/engine/core.js` | Tidsmotor, dubbel bokföring, behörigheter |
 | `src/engine/company.js` | Företag, ägare, omröstningar, konkurs |
 | `src/engine/finance.js` | Bank, skatt, löner, bokslut |
+| `client/portal.js` | Bolagsregistret och Skattekontoret |
 | `src/engine/trade.js` | Leverantörer, försäljning, marknadsföring, personal |
 | `src/engine/world.js` | Ekonomi, AI-företag, börs, fastigheter, företagsköp |
 | `src/engine/events.js` | Händelserna |
