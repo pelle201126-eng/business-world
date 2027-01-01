@@ -5,7 +5,7 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/ws"] },
   "durable_objects": { "bindings": [{ "name": "WORLD", "class_name": "World" }, { "name": "ACCOUNTS", "class_name": "Accounts" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["World", "Accounts"] }],
-  // LIVE_OPEN=true öppnar den långsamma LIVE-världen för spelare. DEMO är alltid öppen.
-  "vars": { "LIVE_OPEN": "false" },
+  // LIVE_OPEN=true öppnar LIVE-världen. Riktiga kurser kräver hemligheten QUOTES_KEY (npx wrangler secret put QUOTES_KEY).
+  "vars": { "LIVE_OPEN": "true", "QUOTES_PROVIDER": "eodhd", "QUOTES_MINUTES": "15" },
   "observability": { "enabled": true }
 }

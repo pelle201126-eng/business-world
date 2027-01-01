@@ -6,7 +6,7 @@
   "scripts": {
     "build": "esbuild client/app.js --bundle --minify --format=esm --outfile=public/app.js",
     "dev": "npm run build && wrangler dev",
-    "test": "node --test test/engine.test.js test/balance.test.js",
+    "test": "node --test test/engine.test.js test/balance.test.js test/quotes.test.js",
     "test:online": "node --test test/online.test.js",
     "deploy": "npm run build && wrangler deploy"
   },

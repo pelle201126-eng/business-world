@@ -39,13 +39,34 @@ Ange din mejladress och skapa sedan kontot i spelet direkt. Mejladresser verifie
 |---|---|
 | `ADMIN_EMAIL` | Kontot som får återställa hela demovärlden |
 | `LIVE_OPEN` | `true` öppnar LIVE-världen. Ändras i `wrangler.jsonc` |
+| `QUOTES_KEY` | Nyckel till kurstjänsten (hemlighet). Utan den är handeln med riktiga aktier stängd |
+| `QUOTES_PROVIDER` | Kurstjänst, just nu `eodhd` |
+| `QUOTES_MINUTES` | Minuter mellan hämtningarna |
 
 ## DEMO och LIVE
 
 Båda lägena kör samma spelmotor. Skillnaden ligger i `src/engine/config.js`.
 
 - **DEMO:** en speldag är 4 sekunder. Registrering tar cirka 10 sekunder och en börsnotering några minuter. När alla ägare varit borta i två minuter pausas företaget, så att det inte går i konkurs över natten. Resten av världen fortsätter i långsam takt.
-- **LIVE:** en speldag är ett dygn. Företag pausas aldrig. Läget är avstängt från början, är testat i motorn men inte speltestat över längre tid.
+- **LIVE:** en speldag är ett dygn. Företag pausas aldrig. Spelaren byter värld högst upp i spelet och har skild ekonomi i de två världarna.
+
+## Riktiga aktier
+
+I LIVE kan spelare handla 43 svenska aktier för spelpengar. Kurserna hämtas från en extern tjänst när Stockholmsbörsen har öppet. En order görs på den första kursen som har satts *efter* att ordern lades, så att ingen kan utnyttja att kurserna är fördröjda. Spelet hittar aldrig på kurser för riktiga bolag.
+
+```bash
+npx wrangler secret put QUOTES_KEY
+```
+
+Kontrollera först att avtalet med kurstjänsten tillåter visning för andra. Utdelningar och automatisk hantering av aktiesplittar finns inte än. En aktie pausas om kursen ändras ovanligt mycket.
+
+## Börsnotering
+
+Kraven i `src/engine/venues.js` bygger på Nasdaq Nordic Main Market Rulebook (6 juni 2026), First North Growth Market Rulebook (1 augusti 2026) och Spotlights regelverk (3 april 2026). De är förenklade, och avgifterna är spelets egna. Spelet har inget samarbete med Nasdaq eller Spotlight.
+
+## AI-spelare
+
+Sju AI-spelare i `src/engine/bots.js` startar bolag, investerar i spelares aktiebolag och handlar aktier. De är märkta i spelet, följer samma regler som alla andra och kan gå i konkurs.
 
 ## Myndigheterna i spelet
 
@@ -74,6 +95,7 @@ Det här ersätter Next.js, NestJS, PostgreSQL, Redis och BullMQ från den urspr
 | `src/engine/trade.js` | Leverantörer, försäljning, marknadsföring, personal |
 | `src/engine/world.js` | Ekonomi, AI-företag, börs, fastigheter, företagsköp |
 | `src/engine/events.js` | Händelserna |
+| `src/quotes.js` | Hämtar riktiga kurser |
 
 ### Lägga till händelser
 
