@@ -1,7 +1,8 @@
 // Server: konton (mejl + lösenord), en Durable Object per värld och realtid via WebSocket.
 // Varje värld körs i exakt ett objekt, så alla ekonomiska händelser sker i tur och ordning och sparas i en transaktion.
 import { DurableObject } from 'cloudflare:workers';
-import { createWorld, step, perform, view, addPlayer, removePlayer, GameError, audit } from './engine/index.js';
+import { createWorld, step, perform, view, addPlayer, removePlayer, GameError, applyQuotes, isOpen } from './engine/index.js';
+import { configured, fetchQuotes } from './quotes.js';
 import { CFG } from './engine/config.js';
 import { visible } from './engine/core.js';
 
@@ -68,9 +69,14 @@ export class World extends DurableObject {
   load(mode) {
     if (this.W) return; const rows = this.sql.exec("SELECT k,j FROM entities WHERE k<>'resetting'").toArray(); if (!rows.length) { this.W = createWorld(mode, crypto.getRandomValues(new Int32Array(1))[0]); this.save(); }
     else { const W = { players: {}, companies: {}, _vouchers: [], _audit: [], _ev: [] }; for (const { k, j } of rows) { this.cache.set(k, j); const o = JSON.parse(j); if (k[0] === 'p') W.players[k.slice(2)] = o; else if (k[0] === 'c') W.companies[k.slice(2)] = o; else Object.assign(W, o); } for (const c of Object.values(W.companies)) for (const e of ['evAt']) if (c[e] === null) c[e] = 0; this.W = W; }
-    const on = new Set(this.ctx.getWebSockets().map(s => s.deserializeAttachment()?.id)); for (const p of Object.values(this.W.players)) p.on = on.has(p.id); this.catchUp(); this.schedule();
+    const on = new Set(this.ctx.getWebSockets().map(s => s.deserializeAttachment()?.id)); for (const p of Object.values(this.W.players)) if (!p.bot) p.on = on.has(p.id); this.catchUp(); this.schedule();
   }
   // Sparar bara det som ändrats, allt i samma transaktion
+  // Riktiga kurser: högst en hämtning per intervall, och bara när den svenska börsen har öppet (plus en stund efter stängning)
+  async quotes() {
+    const W = this.W; if (W?.mode !== 'LIVE' || !W.se || this.qb) return; const now = Date.now(); if (!configured(this.env)) { if (W.se.src !== 'ingen') { W.se.src = 'ingen'; } return; } const gap = Math.max(1, Number(this.env.QUOTES_MINUTES) || 15) * 60000; if (now - (W.se.try || 0) < gap || !(isOpen(now) || isOpen(now - 1800000) || !W.se.at)) return;
+    W.se.try = now; this.qb = true; try { const q = await fetchQuotes(this.env); applyQuotes(this.W, q, this.env.QUOTES_PROVIDER || 'eodhd', Date.now()); this.save(); this.push(); } catch (e) { console.error('Kurser', String(e?.message || e).replace(this.env.QUOTES_KEY, '***')); this.W.se.err = 'Kurserna kunde inte hämtas just nu.'; } finally { this.qb = false; }
+  }
   save() {
     const W = this.W, now = new Map(); now.set('w', JSON.stringify(Object.fromEntries(Object.entries(W).filter(([k]) => !SKIP.includes(k))))); for (const p of Object.values(W.players)) now.set('p:' + p.id, JSON.stringify(p)); for (const c of Object.values(W.companies)) now.set('c:' + c.id, JSON.stringify(c));
     this.ctx.storage.transactionSync(() => { for (const [k, j] of now) if (this.cache.get(k) !== j) this.sql.exec('INSERT INTO entities VALUES(?,?) ON CONFLICT(k) DO UPDATE SET j=excluded.j', k, j); for (const k of this.cache.keys()) if (!now.has(k)) this.sql.exec('DELETE FROM entities WHERE k=?', k); for (const v of W._vouchers) this.sql.exec('INSERT INTO vouchers VALUES(?,?,?,?,?,?,?)', v.cid, v.n, v.day, v.t, JSON.stringify(v.l), v.ref, v.by); for (const a of W._audit) this.sql.exec('INSERT INTO audit_logs(day,who,what) VALUES(?,?,?)', a.day, a.who, a.what); });
@@ -80,10 +86,10 @@ export class World extends DurableObject {
   catchUp() { // räknar ikapp världen efter verklig tid
     const W = this.W, g = CFG[W.mode], now = Date.now(); let n = Math.floor((now - W.real) / g.stepMs); if (n <= 0) return 0; if (W.mode === 'DEMO') { if (n > 8) { n = Math.min(g.emptySteps, n); W.real = now; } else W.real += n * g.stepMs; } else { n = Math.min(n, 2000); W.real = n === 2000 ? now : W.real + n * g.stepMs; } for (let i = 0; i < n; i++) this.safeStep(); return n;
   }
-  safeStep() { const snap = structuredClone(this.W); try { step(this.W); } catch (e) { console.error('Steg misslyckades', e?.stack || e); this.W = snap; this.W.n++; this.W.seed = (this.W.seed + 7919) | 0; } }
+  safeStep() { this.W.now = Date.now(); const snap = structuredClone(this.W); try { step(this.W); } catch (e) { console.error('Steg misslyckades', e?.stack || e); this.W = snap; this.W.n++; this.W.seed = (this.W.seed + 7919) | 0; } }
   schedule() { const g = CFG[this.W.mode]; if (this.online().length) { if (!this.timer) this.timer = setInterval(() => this.tick(), Math.min(g.stepMs, 2000)); this.ctx.storage.getAlarm().then(a => { if (a === null) this.ctx.storage.setAlarm(Date.now() + 60000); }); } else { clearInterval(this.timer); this.timer = null; this.ctx.storage.setAlarm(Date.now() + g.emptyEveryMs); } }
-  async alarm() { const r = this.sql.exec("SELECT j FROM entities WHERE k='w'").toArray()[0]; if (!r) return; this.load(JSON.parse(r.j).mode); this.catchUp(); this.save(); this.schedule(); if (this.online().length) await this.ctx.storage.setAlarm(Date.now() + 60000); }
-  tick() { try { if (!this.online().length) { this.save(); return this.schedule(); } if (this.catchUp()) { this.push(); if (Date.now() - this.saved > 20000) this.save(); } } catch (e) { console.error(e?.stack || e); } }
+  async alarm() { const r = this.sql.exec("SELECT j FROM entities WHERE k='w'").toArray()[0]; if (!r) return; this.load(JSON.parse(r.j).mode); this.catchUp(); await this.quotes(); this.save(); this.schedule(); if (this.online().length) await this.ctx.storage.setAlarm(Date.now() + 60000); }
+  tick() { try { if (!this.online().length) { this.save(); return this.schedule(); } this.quotes(); if (this.catchUp()) { this.push(); if (Date.now() - this.saved > 20000) this.save(); } } catch (e) { console.error(e?.stack || e); } }
   push(only) { const views = new Map(); for (const s of this.online()) { const a = s.deserializeAttachment(); if (only && a.id !== only) continue; if (!this.W.players[a.id]) continue; let v = views.get(a.id); if (!v) { v = Object.entries(view(this.W, a.id)).map(([k, x]) => [k, JSON.stringify(x)]); views.set(a.id, v); } const last = s.last ||= {}, d = v.filter(([k, j]) => last[k] !== j); if (!d.length) continue; for (const [k, j] of d) last[k] = j; try { s.send(`{"v":{${d.map(([k, j]) => JSON.stringify(k) + ':' + j).join(',')}}}`); } catch {} } }
   async fetch(req) {
     const H = req.headers, id = H.get('x-user'), nick = decodeURIComponent(H.get('x-nick')); this.load(H.get('x-mode')); const mine = this.online().filter(s => s.deserializeAttachment().id === id); if (mine.length >= 5) mine[0].close(4008, 'För många fönster');
@@ -97,11 +103,11 @@ export class World extends DurableObject {
     if (m.a === 'resetWorld') { if (!a.admin) return re({ error: 'Bara administratören kan återställa hela demovärlden.' }); if (this.W.mode !== 'DEMO') return re({ error: 'LIVE kan inte återställas.' }); this.reset(); return re({ ok: {} }); }
     if (m.a === 'restart') { if (this.W.mode !== 'DEMO') return re({ error: 'Går bara i DEMO.' }); removePlayer(this.W, a.id); addPlayer(this.W, a.id, a.nick); this.save(); this.push(); return re({ ok: {} }); }
     // Idempotens: samma id utförs aldrig två gånger, inte ens efter en omstart
-    const key = a.id + ':' + m.id, old = this.sql.exec('SELECT r FROM done WHERE k=?', key).toArray()[0]; if (old) return re(JSON.parse(old.r)); const snap = structuredClone(this.W);
+    const key = a.id + ':' + m.id, old = this.sql.exec('SELECT r FROM done WHERE k=?', key).toArray()[0]; if (old) return re(JSON.parse(old.r)); const snap = structuredClone(this.W); this.W.now = Date.now();
     try { const ok = perform(this.W, a.id, m.a, m.p || {}), r = { ok }; this.ctx.storage.transactionSync(() => { this.sql.exec('INSERT INTO done VALUES(?,?,?)', key, JSON.stringify(r), Date.now()); this.save(); }); if (Math.random() < .01) this.sql.exec('DELETE FROM done WHERE at<?', Date.now() - 86400e3); re(r); this.push(); }
     catch (e) { this.W = snap; if (!(e instanceof GameError)) console.error(m.a, e?.stack || e); re({ error: e instanceof GameError ? e.message : 'Något gick fel. Inget har ändrats.' }); }
   }
-  reset() { const ps = Object.values(this.W.players).map(p => [p.id, p.nick, p.on]); this.ctx.storage.transactionSync(() => { this.sql.exec("INSERT OR REPLACE INTO entities VALUES('resetting','1')"); this.sql.exec('DELETE FROM vouchers'); this.sql.exec('DELETE FROM entities'); this.sql.exec('DELETE FROM done'); this.sql.exec('DELETE FROM audit_logs'); }); this.cache.clear(); this.W = createWorld('DEMO', crypto.getRandomValues(new Int32Array(1))[0]); for (const [id, n, on] of ps) addPlayer(this.W, id, n).on = on; this.save(); this.push(); }
+  reset() { const ps = Object.values(this.W.players).filter(p => !p.bot).map(p => [p.id, p.nick, p.on]); this.ctx.storage.transactionSync(() => { this.sql.exec("INSERT OR REPLACE INTO entities VALUES('resetting','1')"); this.sql.exec('DELETE FROM vouchers'); this.sql.exec('DELETE FROM entities'); this.sql.exec('DELETE FROM done'); this.sql.exec('DELETE FROM audit_logs'); }); this.cache.clear(); this.W = createWorld('DEMO', crypto.getRandomValues(new Int32Array(1))[0]); for (const [id, n, on] of ps) addPlayer(this.W, id, n).on = on; this.save(); this.push(); }
   async webSocketClose(s, code) { try { s.close(code === 1005 || code === 1006 ? 1000 : code); } catch {} this.left(s); }
   async webSocketError(s) { this.left(s); }
   left(s) { if (!this.W) return; const a = s.deserializeAttachment(); if (!this.online().some(x => x !== s && x.deserializeAttachment().id === a.id) && this.W.players[a.id]) this.W.players[a.id].on = false; if (!this.online().filter(x => x !== s).length) { this.save(); clearInterval(this.timer); this.timer = null; this.ctx.storage.setAlarm(Date.now() + CFG[this.W.mode].emptyEveryMs); } }
