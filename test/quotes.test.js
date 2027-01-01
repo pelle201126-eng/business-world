@@ -1,0 +1,7 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { configured, fetchQuotes } from '../src/quotes.js'; import { createWorld, applyQuotes, REAL } from '../src/engine/index.js';
+test('utan nyckel hämtas inga kurser', () => { assert.equal(configured({}), false); assert.equal(configured({ QUOTES_KEY: 'x', QUOTES_PROVIDER: 'okänd' }), false); });
+test('kurser från tjänsten tolkas, saknade värden hoppas över och fel läcker inte nyckeln', async () => {
+  const old = globalThis.fetch, urls = []; globalThis.fetch = async u => { urls.push(u); const syms = [decodeURIComponent(u.pathname.split('/').pop()), ...(u.searchParams.get('s') || '').split(',').filter(Boolean)]; return new Response(JSON.stringify(syms.map((code, i) => i === 1 ? { code, timestamp: 'NA', close: 'NA', previousClose: 'NA' } : { code, timestamp: 1798800000, close: 100 + i, previousClose: 99 }))); };
+  try { const q = await fetchQuotes({ QUOTES_KEY: 'hemlig' }); assert.equal(urls.length, Math.ceil(Object.keys(REAL).length / 15)); assert.ok(q.length > 30 && q.every(x => REAL[x.sym] && x.px > 0)); const W = createWorld('LIVE', 1); assert.equal(applyQuotes(W, q, 'test', 1798800900000), q.length); globalThis.fetch = async () => new Response('', { status: 402 }); await assert.rejects(fetchQuotes({ QUOTES_KEY: 'hemlig' }), e => !e.message.includes('hemlig')); } finally { globalThis.fetch = old; }
+});
