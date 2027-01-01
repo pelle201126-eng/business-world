@@ -75,10 +75,10 @@ export class World extends DurableObject {
   // Sparar bara det som ändrats, allt i samma transaktion
   // Riktiga kurser: högst en hämtning per intervall, och bara när den svenska börsen har öppet (plus en stund efter stängning)
   // Öppen status för kurshämtningen. Visar inga kurser.
-  async market() { this.load('LIVE'); this.schedule(); await this.quotes(); const s = this.W.se; return { on: this.env.QUOTES !== 'off', antal: Object.keys(s?.q || {}).length, hamtad: s?.at || null, senaste: Math.max(0, ...Object.values(s?.q || {}).map(q => q.ts)) || null, fel: s?.err || null }; }
+  async market() { this.load('LIVE'); this.schedule(); await this.quotes(); const s = this.W.se; return { on: this.env.QUOTES !== 'off', antal: Object.keys(s?.q || {}).length, hamtad: s?.at || null, senaste: Math.max(0, ...Object.values(s?.q || {}).map(q => q.ts)) || null, fel: s?.err ? s.why || s.err : null }; }
   async quotes() {
-    const W = this.W; if (W?.mode !== 'LIVE' || !W.se || this.qb || this.env.QUOTES === 'off') return; const now = Date.now(), gap = Math.max(1, Number(this.env.QUOTES_MINUTES) || 5) * 60000 * (W.se.err ? 3 : 1); if (now - (W.se.try || 0) < gap || !(isOpen(now) || isOpen(now - 1800000) || !Object.keys(W.se.q).length)) return;
-    W.se.try = now; this.qb = true; try { const r = await fetchQuotes(W.se.file); applyQuotes(this.W, r.quotes, 'Nasdaq', Date.now()); this.W.se.file = r.last; this.save(); this.push(); } catch (e) { console.error('Kurser', String(e?.message || e)); this.W.se.err = 'Kurserna kunde inte hämtas just nu.'; } finally { this.qb = false; }
+    const W = this.W; if (W?.mode !== 'LIVE' || !W.se || this.qb || this.env.QUOTES === 'off') return; const now = Date.now(), gap = Math.max(1, Number(this.env.QUOTES_MINUTES) || 5) * 60000; if (now - (W.se.try || 0) < gap || !(isOpen(now) || isOpen(now - 1800000) || !Object.keys(W.se.q).length)) return;
+    W.se.try = now; this.qb = true; try { const r = await fetchQuotes(W.se.file); applyQuotes(this.W, r.quotes, 'Nasdaq', Date.now()); this.W.se.file = r.last; this.save(); this.push(); } catch (e) { console.error('Kurser', String(e?.message || e)); this.W.se.err = 'Kurserna kunde inte hämtas just nu.'; this.W.se.why = String(e?.message || e).slice(0, 120); } finally { this.qb = false; }
   }
   save() {
     const W = this.W, now = new Map(); now.set('w', JSON.stringify(Object.fromEntries(Object.entries(W).filter(([k]) => !SKIP.includes(k))))); for (const p of Object.values(W.players)) now.set('p:' + p.id, JSON.stringify(p)); for (const c of Object.values(W.companies)) now.set('c:' + c.id, JSON.stringify(c));

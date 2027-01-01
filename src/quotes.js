@@ -4,7 +4,7 @@
 import { REAL } from './engine/real.js';
 const BASE = 'https://tradereports.nasdaq.com/api/regulatory/', Q = 'type=POST_TRADE&assetClass=EQUITY', PRE = 'NordicEquity-posttrade-', MAX = 20;
 const ISIN = new Map(Object.values(REAL).map(x => [x.isin, x.sym]));
-const get = async path => { const r = await fetch(BASE + path, { headers: { 'user-agent': 'BusinessWorld/1.0 (+https://github.com/pelle201126-eng/business-world)' }, signal: AbortSignal.timeout(25000) }); if (!r.ok) throw new Error('Nasdaq svarade ' + r.status); return r; };
+const get = async path => { const r = await fetch(BASE + path, { headers: { accept: 'application/json, application/zip, text/csv, */*', 'user-agent': 'BusinessWorld/1.0 (+https://github.com/pelle201126-eng/business-world)' }, signal: AbortSignal.timeout(25000) }); if (!r.ok) throw new Error('Nasdaq svarade ' + r.status); return r; };
 // Nasdaq packar filerna som zip med en enda csv i. Den strömmas, för en hel dag är över 60 MB.
 function body(buf) {
   const d = new DataView(buf); if (buf.byteLength < 22 || d.getUint32(0, true) !== 0x04034b50) return new Response(buf).body;
