@@ -1,0 +1,64 @@
+// Ihopkopplad motor: skapa värld, stega tiden, utför handlingar, bygg spelarens vy.
+import { CFG, START_CASH } from './config.js';
+import { PRODUCTS } from './data.js';
+import * as K from './core.js';
+import * as Co from './company.js';
+import * as F from './finance.js';
+import * as T from './trade.js';
+import * as Wd from './world.js';
+import { EVENTS } from './events.js';
+export { GameError } from './core.js';
+const { R } = K;
+
+export function createWorld(mode, seed = (Math.random() * 2 ** 31) | 0, now = Date.now()) {
+  const W = { v: 1, mode, seed, seq: 100, n: 0, clock: 0, day: 0, real: now, scale: .62, fund: 1e9, players: {}, companies: {}, ai: [], stocks: {}, props: [], procs: [], offers: [], news: [], ads: [], dm: [], shocks: [], wev: {}, macro: { cycle: .1, demand: 1, infl: 2, rate: 2.5, unemp: 7.5, energy: 1, commodity: 1, tariff: .04, delay: 1, price: 1, fx: { SEK: 1, EUR: 1, GBP: 1, USD: 1, CNY: 1 } }, cats: {}, _vouchers: [], _audit: [], _ev: [] };
+  for (const k of Wd.CATS) W.cats[k] = { dem: 1, cost: 1 }; for (let i = 0; i < 14; i++) Wd.newAI(W, i); Wd.initStocks(W); for (let i = 0; i < 12; i++) Wd.newProp(W); for (let i = 0; i < 180 / CFG[mode].dt; i++) step(W); W.news = W.news.slice(0, 12); W._audit = []; return W;
+}
+export function addPlayer(W, id, nick) { if (!W.players[id]) { W.players[id] = { id, nick, bio: '', seek: '', cash: START_CASH, debt: 0, score: 60, holdings: {}, basis: {}, realized: 0, notes: [], history: [], dd: {}, blocked: [], on: true, seen: W.clock, joined: R(W.day), net: [] }; K.note(W, id, `Välkommen ${nick}. Du har ${K.kr(START_CASH)} privat. Starta ditt första företag.`, 'good'); } return W.players[id]; }
+export function perform(W, pid, name, args) {
+  const p = W.players[pid]; K.need(p, 'Spelaren finns inte.'); K.need(Object.hasOwn(K.act, name), 'Okänd handling.'); K.need(args && typeof args === 'object' && !Array.isArray(args), 'Ogiltig begäran.');
+  if (args.cid && Object.hasOwn(W.companies, args.cid)) K.flush(W, W.companies[args.cid]); return K.act[name](W, p, args) ?? {};
+}
+const SH = { bills: ['due'], decls: ['due'], recv: ['due'], loanOffers: ['exp'], camps: ['start', 'until'], leads: ['exp'], orders: ['by'], boosts: ['until'], votes: ['exp'], leases: ['until'] };
+function shift(W, c, dt, ms) { for (const k in SH) for (const x of c[k]) for (const f of SH[k]) x[f] += dt; for (const d of Object.values(c.deals)) d.until += dt; for (const s of c.staff) if (s.sick) s.sick += dt; for (const e of c.ev) e.exp += ms; c.evAt += ms; for (const q of W.procs) if (q.cid === c.id) { q.due += ms; q.start += ms; } }
+export function step(W) {
+  const g = CFG[W.mode], dt = g.dt, per = d => W.n % R(d / dt) === 0; W.n++; W.clock += g.stepMs; W.day = W.n * dt; const newDay = per(1), month = per(30), year = per(360);
+  for (const p of Object.values(W.players)) if (p.on) p.seen = W.clock;
+  Wd.macroStep(W, dt); const live = [];
+  for (const c of Object.values(W.companies)) { if (c.status !== 'active' && c.status !== 'forming') continue; c.dorm = Object.keys(c.members).every(id => !(W.players[id] && W.clock - W.players[id].seen < g.dormantMs)); if (c.dorm) shift(W, c, dt, g.stepMs); else if (c.status === 'active') live.push(c); }
+  const due = W.procs.filter(q => q.due <= W.clock && !(q.cid && W.companies[q.cid]?.dorm)); if (due.length) { W.procs = W.procs.filter(q => !due.includes(q)); for (const q of due) K.on[q.kind](W, q); }
+  T.marketStep(W, dt); Wd.stockStep(W, dt, newDay);
+  for (const c of live) { if (c.status !== 'active') continue; if (c.u && W.day - c.u.at >= g.flushDays) K.flush(W, c); T.campStep(W, c, dt); T.staffStep(W, c, dt); T.leadStep(W, c, dt); Wd.eventStep(W, c); F.dailyFinance(W, c, dt); c.votes = c.votes.filter(v => v.exp > W.day); if (c.status !== 'active') continue; if (month) { F.monthEnd(W, c); c.mon.once = 0; } if (year) F.yearEnd(W, c); }
+  for (const [cid, id, v] of W._ev.splice(0)) if (W.companies[cid]) Wd.spawn(W, W.companies[cid], id, v);
+  for (const o of W.offers.filter(o => o.exp < W.day)) { W.offers = W.offers.filter(x => x !== o); K.note(W, o.from, `Förslaget till ${W.players[o.to]?.nick ?? 'spelaren'} har gått ut.`, 'warn'); if (o.kind === 'found' && W.companies[o.cid]) K.act.cancelCompany(W, W.players[o.from], { cid: o.cid }); }
+  if (month) { Wd.worldMonth(W); for (const p of Object.values(W.players)) if (p.on || W.mode === 'LIVE') { p.net.push(R(worth(W, p).total)); if (p.net.length > 60) p.net.shift(); } } if (per(90)) Wd.quarter(W);
+}
+export function worth(W, p) { // privat förmögenhet, aldrig blandad med företagens konton
+  let listed = 0, unlisted = 0, resv = 0; for (const [s, h] of Object.entries(p.holdings)) listed += h.q * (W.stocks[s]?.px || 0);
+  for (const c of Object.values(W.companies)) { const n = c.owners['p:' + p.id]; if (n && (c.status === 'active' || c.status === 'forming')) { if (c.sym) listed += n * (W.stocks[c.sym]?.px || 0); else unlisted += c.status === 'forming' ? c.founders[p.id] || 0 : Co.valuation(W, c) * n / K.totalShares(c); } }
+  for (const s of Object.values(W.stocks)) for (const o of s.book) if (o.h === 'p:' + p.id) resv += o.side === 'buy' ? o.res : o.left * s.px; return { cash: p.cash, resv: R(resv), listed: R(listed), unlisted: R(unlisted), debt: p.debt, realized: R(p.realized), total: R(p.cash + resv + listed + unlisted - p.debt) };
+}
+function coView(W, c, pid) {
+  const pv = ['bank', 'book', 'trade', 'market', 'staff', 'vd'].filter(x => K.can(W, pid, c, x)), { escrow, u, room, sroom, mroom, evHist, evAt, founders, chain, resv, last, votes, chat, ...o } = c, tot = K.totalShares(c);
+  return { ...o, perms: pv, weight: K.weight(W, pid, c), last, escrow, pend: u ? { rev: u.rev, n: u.n } : null, recv: c.recv.map(({ out, ld, ...r }) => r), po: c.po.map(({ fraud, tried, ...x }) => x), camps: c.camps.map(({ fail, reach, brand, base, ...m }) => m), ev: c.ev.map(({ v, eid, ...e }) => e), votes: votes.map(v => ({ ...v, yes: v.yes.map(x => W.players[x]?.nick), no: v.no.map(x => W.players[x]?.nick), mine: v.yes.includes(pid) ? 1 : v.no.includes(pid) ? 0 : null })), holders: Object.entries(c.owners).map(([h, n]) => ({ h, name: K.holderName(W, h), pct: n / tot * 100 })).sort((a, b) => b.pct - a.pct), team: Object.entries(c.members).map(([id, m]) => ({ id, nick: W.players[id]?.nick, ...m })), chat: (chat || []).slice(-40).map(m => ({ ...m, n: W.players[m.f]?.nick })), val: R(Co.valuation(W, c)), eq: K.equity(c), score: c.status === 'active' ? F.score(W, c) : 0, maxl: c.status === 'active' && c.bank?.ok ? Object.fromEntries(['nordvik', 'malar', 'fjord', 'eken'].map(b => [b, F.maxLoan(W, c, b)])) : {}, caps: T.caps(c), ltm: K.ltm(c), req: c.form === 'AB' && !c.sym ? Wd.ipoReq(c) : null, evLog: (c.evLog || []).slice(0, 10) };
+}
+export function view(W, pid) {
+  const p = W.players[pid], cos = Object.values(W.companies), mine = cos.filter(c => K.visible(W, pid, c) && c.status !== 'avslutat'), nick = id => W.players[id]?.nick ?? 'Okänd', w = worth(W, p), pc = id => cos.filter(c => c.members[id] && c.status === 'active');
+  return {
+    me: { id: p.id, nick: p.nick, bio: p.bio, seek: p.seek, score: R(p.score), debt: p.debt, holdings: p.holdings, basis: p.basis, history: p.history, dd: p.dd, blocked: p.blocked, net: p.net, worth: w, notes: p.notes.slice(0, 40), read: p.read || 0 },
+    cos: mine.map(c => c.status === 'konkurs' || c.status === 'sålt' ? { id: c.id, name: c.name, form: c.form, status: c.status, ended: c.ended, industry: c.industry, perms: [] } : coView(W, c, pid)),
+    world: { mode: W.mode, day: R(W.day * 10) / 10, macro: { ...W.macro, phase: Wd.phase(W.macro) }, cats: W.cats, shocks: W.shocks.map(s => ({ t: s.t, until: R(s.until) })) },
+    clock: W.clock, procs: W.procs.filter(q => !q.hidden && (q.pid === pid || mine.some(c => c.id === q.cid))).map(q => ({ id: q.id, kind: q.kind, k: q.k, cid: q.cid, label: q.label, start: q.start, due: q.due })),
+    ai: W.ai.map(a => ({ id: a.id, name: a.name, per: a.per, cat: a.cat, offers: a.offers, staff: a.staff, rep: R(a.rep), share: a.vis, hist: a.hist.slice(-12), sale: a.sale, val: a.sale ? Wd.aiValue(a) : 0 })),
+    rivals: cos.filter(c => c.status === 'active' && Object.keys(c.offers).length).slice(0, 80).map(c => ({ id: c.id, name: c.name, offers: Object.fromEntries(Object.entries(c.offers).map(([k, o]) => [k, o.price])) })),
+    stocks: Object.fromEntries(Object.values(W.stocks).map(s => [s.sym, { sym: s.sym, name: s.name, sec: s.sec, px: s.px, bid: Wd.mmBid(s), ask: Wd.mmAsk(s), co: s.co, eps: s.co ? 0 : s.eps, div: s.div, cap: R(s.px * (s.co ? K.totalShares(W.companies[s.co]) : s.shares)), vol: s.vol, res: s.res, trades: s.trades, mine: s.co ? W.companies[s.co].owners['p:' + pid] || 0 : 0, book: s.book.map(o => ({ side: o.side, px: o.px, q: o.left, ...(o.h === 'p:' + pid ? { id: o.id } : {}) })) }])),
+    sh: Object.fromEntries(Object.values(W.stocks).map(s => [s.sym, s.hist])), props: W.props.filter(x => x.sale || mine.some(c => c.id === x.owner)).map(({ no, ...x }) => x), news: W.news,
+    people: Object.values(W.players).filter(x => !x.gone).map(x => ({ id: x.id, nick: x.nick, bio: x.bio, seek: x.seek, on: !!x.on, net: x.id === pid ? w.total : x.net.at(-1) ?? START_CASH, cos: pc(x.id).slice(0, 8).map(c => ({ id: c.id, name: c.name, ind: c.industry, vd: c.members[x.id].role === 'vd' })), bk: x.history.filter(h => h.t === 'Konkurs').length })).sort((a, b) => b.net - a.net).slice(0, 200),
+    offers: W.offers.filter(o => o.to === pid || o.from === pid).map(o => ({ id: o.id, kind: o.kind, cid: o.cid, price: o.price, text: Co.offerText(W, o), from: nick(o.from), to: nick(o.to), inb: o.to === pid, exp: R(o.exp), agreement: o.kind === 'found' ? W.companies[o.cid]?.agreement : null, vat: o.kind === 'goods' })),
+    dm: W.dm.filter(m => (m.f === pid || m.t === pid) && !p.blocked.includes(m.f)).slice(-120).map(m => ({ ...m, fn: nick(m.f), tn: nick(m.t) })), ads: W.ads.map(a => ({ ...a, nick: nick(a.pid), co: W.companies[a.cid]?.name })),
+  };
+}
+// Ta bort en spelare: andelar säljs inte utan går till allmänheten, personuppgifter rensas
+export function removePlayer(W, pid) { const p = W.players[pid]; if (!p) return; for (const s of Object.values(W.stocks)) s.book = s.book.filter(o => o.h !== 'p:' + pid); for (const c of Object.values(W.companies)) { const h = 'p:' + pid, n = c.owners[h]; if (c.status === 'forming' && c.members[pid]) { const o = Object.values(W.players).find(x => c.members[x.id]); if (o) { c.members[o.id].role = 'vd'; K.act.cancelCompany(W, o, { cid: c.id }); } continue; } if (n) { const others = Object.keys(c.members).filter(x => x !== pid); delete c.owners[h]; if (others.length) c.owners['p:' + others[0]] = (c.owners['p:' + others[0]] || 0) + n; else c.owners.public = (c.owners.public || 0) + n; } if (c.members[pid]) { const vd = c.members[pid].role === 'vd'; delete c.members[pid]; const o = Object.keys(c.members)[0]; if (!o && !Object.keys(c.owners).some(h => h[0] !== 'public'[0]) && c.status === 'active') { c.status = 'avslutat'; c.ended = R(W.day); c.offers = {}; if (c.sym) delete W.stocks[c.sym]; for (const id of c.props) { const x = W.props.find(x => x.id === id); if (x) { x.owner = null; x.sale = true; } } } else if (vd && o) c.members[o].role = 'vd'; } } W.offers = W.offers.filter(o => o.from !== pid && o.to !== pid); W.ads = W.ads.filter(a => a.pid !== pid); W.dm = W.dm.filter(m => m.f !== pid && m.t !== pid); W.procs = W.procs.filter(q => q.pid !== pid); const G = 'Borttagen spelare', rx = t => t.split(p.nick).join(G); for (const v of W._vouchers) if (v.by === p.nick) v.by = G; for (const c of Object.values(W.companies)) { for (const v of c.last) if (v.by === p.nick) v.by = G; for (const e of c.evLog || []) if (e.by === p.nick) e.by = G; c.chat = (c.chat || []).filter(m => m.f !== pid); c.votes = c.votes.filter(v => v.by !== pid); delete c.founders[pid]; } for (const n of W.news) n.t = rx(n.t); for (const q of Object.values(W.players)) if (q.id !== pid) for (const n of q.notes) n.t = rx(n.t); delete W.players[pid]; return p.nick; }
+// Kontroll som används i tester och i driften: allt ska gå ihop
+export function audit(W) { const bad = []; for (const c of Object.values(W.companies)) { if (c.status !== 'active') continue; const s = Object.values(c.acc).reduce((a, b) => a + b, 0), x = (n, a, b) => { if (Math.round(a) !== Math.round(b)) bad.push(`${c.name}: ${n} ${a} ≠ ${b}`); }; x('huvudbok', s, 0); x('lager', K.acc(c, 1460) - (c.u?.cogs || 0), K.stockValue(c)); x('lån', -K.acc(c, 2350), c.loans.reduce((a, l) => a + l.left, 0)); x('leverantörsskuld', -K.acc(c, 2440), c.bills.reduce((a, l) => a + l.amt, 0)); x('kundfordran', K.acc(c, 1510), c.recv.reduce((a, l) => a + l.amt, 0)); x('förskott', K.acc(c, 1480), c.po.filter(p => p.pre).reduce((a, p) => a + p.net, 0)); x('obs', K.acc(c, 2999), c.kvitton.reduce((a, l) => a + l.amt, 0)); } return bad; }
