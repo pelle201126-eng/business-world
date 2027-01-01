@@ -3,6 +3,7 @@ import { AG, CORP_TAX, EF_TAX, VAT } from './config.js';
 import { BANKS, LEASES, KVITTON, INDUSTRIES, ACCOUNTS, ROLES, CHANNELS } from './data.js';
 import * as K from './core.js';
 import { valuation, bankrupt } from './company.js';
+import { VENUES } from './venues.js';
 const { act, on, need, co, post, pay, charge, note, noteCo, kr, R, nid, int, own, clamp } = K;
 
 // ---------- konto och myndighetsregistreringar ----------
@@ -113,6 +114,7 @@ export function monthEnd(W, c) {
     else { post(W, c, 'Löner (ej utbetalda)', [[7010, g], [2710, -pt], [2440, -net]], 'lönelista'); c.bills.push({ id: nid(W, 'f'), to: 'Löneskuld', amt: net, due: W.day + 4, t: 'Löner' }); c.unpaid = (c.unpaid || 0) + 1; for (const s of c.staff) s.mot -= 25; c.rep -= 5; noteCo(W, c, `${c.name} kunde inte betala lönerna.`, 'bad'); }
     post(W, c, 'Arbetsgivaravgifter', [[7510, ag], [2731, -ag]], 'lönelista'); c.pt = pt; c.ag = ag; } else { c.pt = 0; c.ag = 0; }
   if (c.bank?.ok) { A(BANKS[c.bank.id].fee, 6570, 'Bankavgift', false); for (const k in c.channels) A(CHANNELS[k].month * (1 + (W.macro.price - 1)), 5010, `${CHANNELS[k].n}, månadskostnad`, true); for (const l of c.leases) A(LEASES[l.item].month, 5615, `Leasing: ${LEASES[l.item].n}`, true); if (c.staff.length) A(R((2600 + c.staff.length * 1300) * W.macro.price), 5010, 'Lokalhyra och arbetsplatser', true); if (c.stats.sold + c.stats.b2b > 0) A(R(700 + K.monthRev(c) * .01), 6530, 'Försäkring, redovisning och administration', true); }
+  if (c.auditor) A(3500, 6530, 'Revisor', true); if (c.board?.length) A(c.board.length * 5500, 6990, 'Styrelsearvoden', false); if (c.sym && c.venue) A(R(VENUES[c.venue].year / 12), 6530, `Avgifter ${VENUES[c.venue].s}`, true);
   for (const l of [...c.loans]) { const i = R(l.left * l.rate / 1200), am = Math.min(l.left, l.mon); if (K.avail(c) >= i + am) { post(W, c, `Ränta och amortering ${BANKS[l.bank].n}`, [[8410, i], [2350, am], [1930, -i - am]], 'bank'); l.left -= am; if (l.left <= 0) c.loans = c.loans.filter(x => x !== l); } else { c.missed = (c.missed || 0) + 1; A(i + 600, 8410, `Obetald ränta och avgift ${BANKS[l.bank].n}`, false); noteCo(W, c, `${c.name} missade en betalning till ${BANKS[l.bank].n}.`, 'bad'); } }
   if (c.credit && K.cash(c) < 0) { const i = R(-K.cash(c) * c.credit.rate / 1200); if (i) post(W, c, 'Ränta checkkredit', [[8410, i], [1930, -i]], 'bank'); }
   const inv = K.acc(c, 1220) + K.acc(c, 1229); if (inv > 0) { const d = Math.min(inv, Math.max(1, R(K.acc(c, 1220) / 60))); post(W, c, 'Avskrivning inventarier', [[7830, d], [1229, -d]], 'plan'); }

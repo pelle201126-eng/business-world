@@ -1,7 +1,8 @@
 // Företag: bildande, ägare, roller, omröstningar, kapital, försäljning av andelar, konkurs.
 import { FEES, MIN_AB, CORP_TAX, EF_TAX } from './config.js';
-import { INDUSTRIES, CITIES, SUPPLIERS, PRODUCTS } from './data.js';
+import { INDUSTRIES, CITIES, SUPPLIERS, PRODUCTS, FIRST, LAST } from './data.js';
 import * as K from './core.js';
+import { pxOf, dropFor } from './real.js';
 const { act, on, major, need, C, P, co, post, note, noteCo, news, audit, kr, R, nid, text, int, own } = K;
 export const FORMS = { EF: 'Enskild firma', HB: 'Handelsbolag', AB: 'Aktiebolag' };
 
@@ -162,7 +163,7 @@ export function moveShares(W, c, from, to, n, price) {
 }
 
 // ---------- stora beslut ----------
-export const MAJOR = { dividend: 'Utdelning', invest: 'Nyemission till investerare', role: 'Ändra roll', liquidate: 'Avveckla företaget', konkurs: 'Ansöka om konkurs', ipo: 'Starta börsnotering', merge: 'Fusionera dotterbolag', sell: 'Sälj hela företaget', consent: 'Ändra aktieägaravtal' };
+export const MAJOR = { dividend: 'Utdelning', invest: 'Nyemission till investerare', role: 'Ändra roll', liquidate: 'Avveckla företaget', konkurs: 'Ansöka om konkurs', ipo: 'Starta börsnotering', merge: 'Fusionera dotterbolag', sell: 'Sälj hela företaget', publ: 'Bli publikt aktiebolag', consent: 'Ändra aktieägaravtal' };
 export function decide(W, pid, c, type, args) {
   const vs = K.voters(W, c), w = K.weight(W, pid, c);
   const consent = c.agreement?.consent && !c.sym, sole = vs.length <= 1;
@@ -180,7 +181,7 @@ act.vote = (W, p, a) => {
   else if (consent ? v.no.length : sum(v.no) >= .5) { c.votes = c.votes.filter(x => x !== v); noteCo(W, c, `${c.name}: förslaget om ${MAJOR[v.type].toLowerCase()} röstades ned.`, 'warn'); }
 };
 act.decide = (W, p, a) => {
-  const c = C(W, a.cid); need(c.status === 'active', 'Företaget är inte aktivt.'); need(own(major, a.type) && ['dividend', 'role', 'liquidate', 'konkurs', 'ipo', 'merge', 'consent'].includes(a.type), 'Okänt beslut.'); need(K.weight(W, p.id, c) > 0 || K.can(W, p.id, c, 'vd'), 'Ingen behörighet.');
+  const c = C(W, a.cid); need(c.status === 'active', 'Företaget är inte aktivt.'); need(own(major, a.type) && ['dividend', 'role', 'liquidate', 'konkurs', 'ipo', 'merge', 'consent', 'publ'].includes(a.type), 'Okänt beslut.'); need(K.weight(W, p.id, c) > 0 || K.can(W, p.id, c, 'vd'), 'Ingen behörighet.');
   let x = {};
   if (a.type === 'dividend') x = { amount: int(a.amount, 1, 1e12) };
   if (a.type === 'role') { const q = K.byNick(W, a.nick); need(c.members[q.id], 'Personen är inte med i företaget.'); need(own(K.MEMBER_ROLES, a.role), 'Välj roll.'); x = { pid: q.id, role: a.role, board: !!a.board, salary: int(a.salary || 0, 0, 500000, 'Lönen') }; }
@@ -188,6 +189,9 @@ act.decide = (W, p, a) => {
   if (a.type === 'consent') x = { on: !!a.on, text: text(a.text, 0, 400, 'Avtalstexten') };
   audit(W, p.nick, `Beslut ${a.type} i ${c.name}`); return decide(W, p.id, c, a.type, x);
 };
+// Publikt bolag kräver 500 000 kr i aktiekapital. Det som saknas flyttas från fritt eget kapital (fondemission).
+major.publ = (W, c) => { need(c.form === 'AB' && !c.publ, 'Bolaget är redan publikt eller inte ett aktiebolag.'); K.flush(W, c); const miss = Math.max(0, 500000 + K.acc(c, 2081)), free = K.equity(c) + K.acc(c, 2081); need(free >= miss, `Aktiekapitalet måste vara minst 500 000 kr. ${kr(miss)} saknas och fritt eget kapital är ${kr(Math.max(0, free))}. Tjäna ihop det, sätt in tillskott eller ta in en investerare.`); K.pay(W, c, 1400, 6990, 'Ändrad bolagsordning och registrering', { vat: false }); if (miss) post(W, c, 'Fondemission: ökat aktiekapital', [[2091, miss], [2081, -miss]], 'protokoll'); c.publ = 1; K.letter(W, c, 'bv', 'Bolaget är publikt', `${c.name} är registrerat som publikt aktiebolag (publ) med ${kr(-K.acc(c, 2081))} i aktiekapital.`); };
+act.board = (W, p, a) => { const c = co(W, p, a, 'vd'); K.hasBank(c); c.board ||= []; if (a.what === 'auditor') { if (c.auditor) { need(!c.sym && !c.ipo, 'Ett bolag på väg till eller på börsen måste ha revisor.'); c.auditor = 0; return; } K.pay(W, c, 4000, 6530, 'Uppdragsavtal med auktoriserad revisor', { by: p.nick }); c.auditor = 1; return; } if (a.what === 'remove') { need(!c.sym && !c.ipo, 'Styrelsen kan inte minskas under noteringen.'); c.board = c.board.filter(b => b.id !== a.id); return; } need(c.board.length < 7, 'Högst sju externa ledamöter.'); need(c.form === 'AB', 'Kräver aktiebolag.'); K.pay(W, c, 12000, 6530, 'Rekrytering av styrelseledamot', { by: p.nick }); const b = { id: nid(W, 'y'), n: `${K.pick(W, FIRST)} ${K.pick(W, LAST)}`, since: W.day, x: K.pick(W, ['tidigare vd i ett börsbolag', 'revisor med trettio års erfarenhet', 'jurist inom börsrätt', 'entreprenör som byggt två bolag', 'finanschef i ett industriföretag']) }; c.board.push(b); noteCo(W, c, `${b.n}, ${b.x}, har valts in i styrelsen som oberoende ledamot.`, 'good'); };
 major.consent = (W, c, a) => { c.agreement = { consent: a.on, text: a.text }; };
 major.role = (W, c, a) => {
   const m = c.members[a.pid]; need(m, 'Personen är inte kvar.'); need(a.role === 'vd' || Object.entries(c.members).some(([id, x]) => id !== a.pid && x.role === 'vd'), 'Företaget måste ha en VD.');
@@ -227,18 +231,19 @@ export function valuation(W, c) {
   const good = ann > 0 ? ann * INDUSTRIES[c.industry].m * .7 * conf * (.75 + W.macro.demand * .25) : Math.max(ann * .7, -.3 * Math.max(0, e));
   return Math.max(0, R(e + good));
 }
-const hold = (W, c) => { let s = 0; for (const o of Object.values(W.companies)) { const n = o.owners['c:' + c.id]; if (n && o !== c && o.status === 'active') s += o.sym ? n * (W.stocks[o.sym]?.px || 0) : valuation(W, o) * n / K.totalShares(o); } for (const [sym, h] of Object.entries(c.holdings)) s += h.q * (W.stocks[sym]?.px || 0); return s - K.acc(c, 1350); };
+const hold = (W, c) => { let s = 0; for (const o of Object.values(W.companies)) { const n = o.owners['c:' + c.id]; if (n && o !== c && o.status === 'active') s += o.sym ? n * (W.stocks[o.sym]?.px || 0) : valuation(W, o) * n / K.totalShares(o); } for (const [sym, h] of Object.entries(c.holdings)) s += h.q * pxOf(W, sym); return s - K.acc(c, 1350); };
 
 // ---------- avslut ----------
 function clear(W, c, st) {
   c.status = st; c.ended = R(W.day); c.offers = {}; c.staff = []; c.ev = []; c.leads = []; c.orders = []; c.po = []; c.camps = []; c.votes = []; c.auto = {}; W.procs = W.procs.filter(q => q.cid !== c.id); W.offers = W.offers.filter(o => o.cid !== c.id); W.ads = W.ads.filter(x => x.cid !== c.id);
+  dropFor(W, 'c:' + c.id); c.board = []; c.auditor = 0; c.ipo = null;
   for (const id of c.props) { const x = W.props.find(x => x.id === id); if (x) { x.owner = null; x.sale = true; } } c.props = [];
   if (c.sym) { delete W.stocks[c.sym]; for (const o of [...Object.values(W.players), ...Object.values(W.companies)]) delete o.holdings[c.sym]; }
 }
 function realise(W, c) { // säljer allt och betalar skulder, returnerar överskott (kan vara negativt)
   K.flush(W, c); let got = K.cash(c) + R(K.stockValue(c) * .45) + R((K.acc(c, 1220) + K.acc(c, 1229)) * .4) + R(K.acc(c, 1510) * .7) + R(K.acc(c, 1480) * .2) + K.acc(c, 1630);
   for (const id of c.props) got += R((W.props.find(x => x.id === id)?.val || 0) * .88);
-  for (const [s, h] of Object.entries(c.holdings)) got += R(h.q * (W.stocks[s]?.px || 0) * .97);
+  for (const [s, h] of Object.entries(c.holdings)) got += R(h.q * pxOf(W, s) * .97);
   for (const o of Object.values(W.companies)) { const n = o.owners['c:' + c.id]; if (n) { got += R(valuation(W, o) * n / K.totalShares(o) * .6); delete o.owners['c:' + c.id]; o.owners.public = (o.owners.public || 0) + n; } }
   return got - Math.max(0, K.debts(c) + 0);
 }
