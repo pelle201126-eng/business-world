@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import zlib from 'node:zlib';
-import { fetchQuotes, parse } from '../src/quotes.js'; import { createWorld, applyQuotes, REAL } from '../src/engine/index.js';
+import { fetchQuotes, parse } from '../src/quotes.js'; import { createWorld, applyQuotes, manualQuotes, addPlayer, perform, audit, REAL } from '../src/engine/index.js';
 const HEAD = 'sep=;\nTrading date and time;Instrument identification code;Price;Missing Price;Price currency;Price notation;Quantity;Venue of execution;Trading system;Publication date and time;Venue of publication;Transaction identification code;Flags\r\n';
 const row = (t, isin, px, o = {}) => `${t};${isin};${px};;${o.cur || 'SEK'};MONE;10;${o.v || 'XSTO'};${o.s || 'CLOB'};${t};XSTO;1;---\r\n`, V = 'SE0000115446', K = 'MT0000780107';
 function zip(text) { const raw = Buffer.from(text), z = zlib.deflateRawSync(raw), n = Buffer.from('a.csv'), l = Buffer.alloc(30), c = Buffer.alloc(46), e = Buffer.alloc(22); l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(8, 6); l.writeUInt16LE(8, 8); l.writeUInt16LE(5, 26); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(z.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(5, 28); const at = 35 + z.length; e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 10); e.writeUInt32LE(51, 12); e.writeUInt32LE(at, 16); const b = Buffer.concat([l, n, z, c, n, e]); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); }
@@ -16,4 +16,11 @@ test('bara nya filer läses, första gången letas senaste handelsdagen upp, och
     list.push('NordicEquity-posttrade-2027-01-04T0905'); seen.length = 0; r = await fetchQuotes(r.last, T); assert.equal(seen.length, 1); applyQuotes(W, r.quotes, 'Nasdaq', Date.UTC(2027, 0, 4, 8, 25)); assert.equal(W.se.q['VOLV-B'].prev, 354.2);
     globalThis.fetch = async () => new Response('', { status: 403 }); await assert.rejects(fetchQuotes(r.last), /403/);
   } finally { globalThis.fetch = old; }
+});
+test('dagsfil: bara ordrar som lades före stängningen avgörs, och samma fil kan inte användas två gånger', () => {
+  const W = createWorld('LIVE', 3); addPlayer(W, 'a', 'Anna'); const close = Date.UTC(2027, 0, 4, 16, 29, 56), all = (px, ts) => Object.keys(REAL).map(sym => ({ sym, px, ts })), A = W.players.a;
+  assert.throws(() => manualQuotes(W, all(100, close - 20 * 864e5), close), /tio dagar/); assert.throws(() => manualQuotes(W, 'x', close), /kunde inte/); assert.throws(() => manualQuotes(W, all(100, close).slice(0, 5), close + 1), /saknar kurser/); assert.throws(() => manualQuotes(createWorld('DEMO', 1), all(100, close), close + 1), /LIVE/);
+  manualQuotes(W, all(100, close - 5 * 864e5), close - 4 * 864e5); W.now = close - 3600e3; perform(W, 'a', 'realOrder', { sym: 'VOLV-B', side: 'buy', qty: 10 }); W.now = close + 60e3; perform(W, 'a', 'realOrder', { sym: 'ERIC-B', side: 'buy', qty: 10 });
+  const r = manualQuotes(W, all(104, close), close + 7200e3); assert.equal(r.n, 43); assert.equal(A.holdings['ST:VOLV-B'].q, 10); assert.equal(A.holdings['ST:ERIC-B'], undefined, 'kursen var känd när ordern lades'); assert.equal(W.se.orders.filter(o => o.h === 'p:a').length, 1); assert.throws(() => manualQuotes(W, all(104, close), close + 7300e3), /redan inlagda/);
+  manualQuotes(W, all(105, close + 864e5), close + 864e5 + 1); assert.equal(A.holdings['ST:ERIC-B'].q, 10); assert.ok(Math.abs(25000 - A.cash - 2090) < 15); audit(W);
 });
