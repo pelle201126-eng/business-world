@@ -52,10 +52,10 @@ Båda lägena kör samma spelmotor. Skillnaden ligger i `src/engine/config.js`.
 
 ## Riktiga aktier
 
-I LIVE kan spelare handla 43 svenska aktier för spelpengar.
+I LIVE kan spelare handla 841 svenska aktier för spelpengar: alla som handlas i kronor på Stockholmsbörsen (410), First North (325) och Spotlight (106), enligt listorna den 2 januari 2027. Listan ligger i `src/engine/aktier.js` och uppdateras inte automatiskt vid nyintroduktioner, avnoteringar eller splittar.
 
-- **Grafer och kurser under dagen** visas med TradingViews inbäddade widgetar, 15 minuter fördröjda. De laddas direkt från TradingView, som därmed ser besökarens IP-adress. Spelet läser inte av dem.
-- **Handeln** avgörs på stängningskursen. Spelets ägare (spelarnamnet i `OWNER_NICK`) hämtar Nasdaqs dagsfil från [Nasdaqs öppna avslutsfiler](https://tradereports.nasdaq.com/shares/trade-reports/post-trade) och väljer den under Aktiemarknad. Filen läses i webbläsaren och bara de 43 kurserna skickas till servern. En order avgörs bara på ett avslut som gjordes *efter* att ordern lades.
+- **Grafer och kurser under dagen** visas med TradingViews inbäddade widgetar, 15 minuter fördröjda. Spotlight finns inte där, så de aktierna får en graf av spelets egna stängningskurser. Widgetarna laddas direkt från TradingView, som därmed ser besökarens IP-adress. Spelet läser inte av dem.
+- **Handeln** avgörs på stängningskursen. Spelets ägare (spelarnamnet i `OWNER_NICK`) hämtar Nasdaqs dagsfil från [Nasdaqs öppna avslutsfiler](https://tradereports.nasdaq.com/shares/trade-reports/post-trade) och väljer den under Aktiemarknad. Spotlight har en egen fil på samma webbplats. Filerna läses i webbläsaren och bara kurserna skickas till servern. En order avgörs bara på ett avslut som gjordes *efter* att ordern lades.
 - Servern provar också själv att hämta filerna, men Nasdaq bryter i dag anslutningen från Cloudflare (fel 520).
 
 Spelet hittar aldrig på kurser för riktiga bolag.
