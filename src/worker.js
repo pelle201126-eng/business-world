@@ -1,7 +1,7 @@
 // Server: konton (mejl + lösenord), en Durable Object per värld och realtid via WebSocket.
 // Varje värld körs i exakt ett objekt, så alla ekonomiska händelser sker i tur och ordning och sparas i en transaktion.
 import { DurableObject } from 'cloudflare:workers';
-import { createWorld, step, perform, view, addPlayer, removePlayer, GameError, applyQuotes, manualQuotes, isOpen } from './engine/index.js';
+import { createWorld, step, perform, view, addPlayer, removePlayer, GameError, applyQuotes, manualQuotes, unhalt, isOpen } from './engine/index.js';
 import { fetchQuotes } from './quotes.js';
 import { CFG } from './engine/config.js';
 import { visible } from './engine/core.js';
@@ -102,13 +102,13 @@ export class World extends DurableObject {
     const [client, server] = Object.values(new WebSocketPair()); this.ctx.acceptWebSocket(server); server.serializeAttachment({ id, nick, admin: H.get('x-admin') === '1', owner: H.get('x-owner') === '1', sess: H.get('x-sess') }); const isNew = !this.W.players[id]; addPlayer(this.W, id, nick).on = true; if (isNew) this.save(); this.schedule(); this.push(id); return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(s, raw) {
-    const a = s.deserializeAttachment(); if (typeof raw !== 'string' || raw.length > 6000) return s.close(1009, 'För stort'); if (raw === 'ping') return s.send('{"pong":1}'); let m; try { m = JSON.parse(raw); } catch { return; } const re = o => { try { s.send(JSON.stringify({ r: m.id, ...o })); } catch {} };
+    const a = s.deserializeAttachment(); if (typeof raw !== 'string' || raw.length > (a.owner ? 120000 : 6000)) return s.close(1009, 'För stort'); if (raw === 'ping') return s.send('{"pong":1}'); let m; try { m = JSON.parse(raw); } catch { return; } const re = o => { try { s.send(JSON.stringify({ r: m.id, ...o })); } catch {} };
     if (typeof m?.id !== 'string' || !/^[\w-]{8,40}$/.test(m.id)) return; this.b ||= new Map(); const b = this.b.get(a.id) || { n: 25, t: Date.now() }; b.n = Math.min(25, b.n + (Date.now() - b.t) / 200); b.t = Date.now(); this.b.set(a.id, b); if (b.n < 1) return re({ error: 'Lugn, för många klick på en gång.' }); b.n--;
     this.load('DEMO'); if (!this.W.players[a.id]) return re({ error: 'Ladda om sidan.' });
     if (m.a === 'ledger') { const c = this.W.companies[m.p?.cid]; if (!c || !visible(this.W, a.id, c)) return re({ error: 'Ingen behörighet.' }); this.save(); const n = Number.isInteger(m.p.before) ? m.p.before : 1e9; return re({ ok: { rows: this.sql.exec('SELECT n,day,t,l,ref,by FROM vouchers WHERE cid=? AND n<? ORDER BY n DESC LIMIT 40', c.id, n).toArray().map(v => ({ ...v, l: JSON.parse(v.l) })) } }); }
     if (m.a === 'resetWorld') { if (!a.admin) return re({ error: 'Bara administratören kan återställa hela demovärlden.' }); if (this.W.mode !== 'DEMO') return re({ error: 'LIVE kan inte återställas.' }); this.reset(); return re({ ok: {} }); }
     if (m.a === 'restart') { if (this.W.mode !== 'DEMO') return re({ error: 'Går bara i DEMO.' }); removePlayer(this.W, a.id); addPlayer(this.W, a.id, a.nick); this.save(); this.push(); return re({ ok: {} }); }
-    if (m.a === 'uploadQuotes') { if (!a.owner) return re({ error: 'Bara spelets ägare kan lägga in kurser.' }); if (this.W.mode !== 'LIVE') return re({ error: 'Går bara i LIVE.' }); const snap = structuredClone(this.W); try { const r = manualQuotes(this.W, m.p?.quotes, Date.now()); this.save(); re({ ok: r }); this.push(); } catch (e) { this.W = snap; if (!(e instanceof GameError)) console.error(e?.stack || e); re({ error: e instanceof GameError ? e.message : 'Kurserna kunde inte läggas in. Inget har ändrats.' }); } return; }
+    if (m.a === 'uploadQuotes' || m.a === 'unhalt') { if (!a.owner) return re({ error: 'Bara spelets ägare kan lägga in kurser.' }); if (this.W.mode !== 'LIVE') return re({ error: 'Går bara i LIVE.' }); const snap = structuredClone(this.W); try { const r = m.a === 'unhalt' ? unhalt(this.W, String(m.p?.sym)) : manualQuotes(this.W, m.p?.quotes, Date.now()); this.save(); re({ ok: r }); this.push(); } catch (e) { this.W = snap; if (!(e instanceof GameError)) console.error(e?.stack || e); re({ error: e instanceof GameError ? e.message : 'Kurserna kunde inte läggas in. Inget har ändrats.' }); } return; }
     // Idempotens: samma id utförs aldrig två gånger, inte ens efter en omstart
     const key = a.id + ':' + m.id, old = this.sql.exec('SELECT r FROM done WHERE k=?', key).toArray()[0]; if (old) return re(JSON.parse(old.r)); const snap = structuredClone(this.W); this.W.now = Date.now();
     try { const ok = perform(this.W, a.id, m.a, m.p || {}), r = { ok }; this.ctx.storage.transactionSync(() => { this.sql.exec('INSERT INTO done VALUES(?,?,?)', key, JSON.stringify(r), Date.now()); this.save(); }); if (Math.random() < .01) this.sql.exec('DELETE FROM done WHERE at<?', Date.now() - 86400e3); re(r); this.push(); }
