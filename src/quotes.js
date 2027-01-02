@@ -16,6 +16,7 @@ export async function parse(buf, out = {}) {
   const line = l => { const i = l.indexOf(';'), sym = ISIN.get(l.slice(i + 1, i + 13)); if (!sym) return; const c = l.split(';'), px = Number(c[2]), ts = Date.parse(c[0]); if (!(px > 0) || !(ts > 0) || c[4] !== 'SEK' || c[5] !== 'MONE' || c[8] !== 'CLOB' || (c[7] !== 'XSTO' && c[7] !== 'SSME')) return; if (!out[sym] || ts >= out[sym].ts) out[sym] = { sym, px, ts }; };
   const r = body(buf).getReader(), dec = new TextDecoder(); let rest = ''; for (;;) { const { done, value } = await r.read(); const s = rest + (done ? dec.decode() : dec.decode(value, { stream: true })); let a = 0, b; while ((b = s.indexOf('\n', a)) >= 0) { line(s.slice(a, b)); a = b + 1; } rest = s.slice(a); if (done) { if (rest) line(rest); return out; } }
 }
+export const dayUrl = d => BASE + `trade-report/download?${Q}&fileName=${PRE}${d}`;
 const file = async (name, out) => parse(await (await get(`trade-report/download?${Q}&fileName=${name}`)).arrayBuffer(), out);
 // last: namnet på den senast lästa filen. Första gången letas den senaste handelsdagen upp, så att det finns kurser även på en helgdag.
 export async function fetchQuotes(last, now = Date.now()) {
