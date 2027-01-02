@@ -9,7 +9,7 @@ import * as Wd from './world.js';
 import * as B from './bots.js';
 import * as Re from './real.js';
 import { VENUES, venueReq, spreadText } from './venues.js';
-export { applyQuotes, manualQuotes, REAL, isOpen } from './real.js';
+export { applyQuotes, manualQuotes, unhalt, REAL, isOpen } from './real.js';
 export { GameError } from './core.js';
 const { R } = K;
 
@@ -55,7 +55,7 @@ export function view(W, pid) {
     ai: W.ai.map(a => ({ id: a.id, name: a.name, per: a.per, cat: a.cat, offers: a.offers, staff: a.staff, rep: R(a.rep), share: a.vis, hist: a.hist.slice(-12), sale: a.sale, val: a.sale ? Wd.aiValue(a) : 0 })),
     rivals: cos.filter(c => c.status === 'active' && Object.keys(c.offers).length).slice(0, 80).map(c => ({ id: c.id, name: c.name, offers: Object.fromEntries(Object.entries(c.offers).map(([k, o]) => [k, o.price])) })),
     stocks: Object.fromEntries(Object.values(W.stocks).map(s => [s.sym, { sym: s.sym, name: s.name, sec: s.sec, px: s.px, bid: Wd.mmBid(s), ask: Wd.mmAsk(s), co: s.co, eps: s.co ? 0 : s.eps, div: s.div, cap: R(s.px * (s.co ? K.totalShares(W.companies[s.co]) : s.shares)), vol: s.vol, res: s.res, trades: s.trades, mine: s.co ? W.companies[s.co].owners['p:' + pid] || 0 : 0, book: s.book.map(o => ({ side: o.side, px: o.px, q: o.left, ...(o.h === 'p:' + pid ? { id: o.id } : {}) })) }])),
-    sh: Object.fromEntries(Object.values(W.stocks).map(s => [s.sym, s.hist])), props: W.props.filter(x => x.sale || mine.some(c => c.id === x.owner)).map(({ no, ...x }) => x), news: W.news, ...(W.mode === 'LIVE' ? { real: { q: W.se?.q || {}, at: W.se?.at || 0, src: W.se?.src || null, err: W.se?.err || null, orders: (W.se?.orders || []).filter(o => o.h === 'p:' + pid || (o.h[0] === 'c' && mine.some(c => c.id === o.h.slice(2)))).map(({ cost, ...o }) => o) }, rh: W.se?.h || {} } : {}),
+    sh: Object.fromEntries(Object.values(W.stocks).map(s => [s.sym, s.hist])), props: W.props.filter(x => x.sale || mine.some(c => c.id === x.owner)).map(({ no, ...x }) => x), news: W.news, ...(W.mode === 'LIVE' ? { rq: W.se?.q || {}, real: { at: W.se?.at || 0, src: W.se?.src || null, err: W.se?.err || null, orders: (W.se?.orders || []).filter(o => o.h === 'p:' + pid || (o.h[0] === 'c' && mine.some(c => c.id === o.h.slice(2)))).map(({ cost, ...o }) => o) }, rh: W.se?.h || {} } : {}),
     people: Object.values(W.players).filter(x => !x.gone).map(x => ({ id: x.id, nick: x.nick, bio: x.bio, seek: x.seek, bot: x.bot || 0, on: !!x.on && !x.bot, net: x.id === pid ? w.total : x.net.at(-1) ?? START_CASH, cos: pc(x.id).slice(0, 8).map(c => ({ id: c.id, name: c.name, ind: c.industry, vd: c.members[x.id].role === 'vd' })), bk: x.history.filter(h => h.t === 'Konkurs').length })).sort((a, b) => b.net - a.net).slice(0, 200),
     offers: W.offers.filter(o => o.to === pid || o.from === pid).map(o => ({ id: o.id, kind: o.kind, cid: o.cid, price: o.price, text: Co.offerText(W, o), from: nick(o.from), to: nick(o.to), inb: o.to === pid, exp: R(o.exp), agreement: o.kind === 'found' ? W.companies[o.cid]?.agreement : null, vat: o.kind === 'goods' })),
     dm: W.dm.filter(m => (m.f === pid || m.t === pid) && !p.blocked.includes(m.f)).slice(-120).map(m => ({ ...m, fn: nick(m.f), tn: nick(m.t) })), ads: W.ads.map(a => ({ ...a, nick: nick(a.pid), co: W.companies[a.cid]?.name })),
