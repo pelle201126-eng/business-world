@@ -15,7 +15,7 @@ act.realOrder = (W, p, a) => {
   need(W.mode === 'LIVE' && W.se, 'Riktiga aktier finns bara i LIVE-världen.'); need(own(REAL, a.sym), 'Aktien finns inte.'); const q = W.se.q[a.sym]; need(q?.px > 0, 'Det finns ingen kurs för aktien just nu, så den går inte att handla.'); need(!q.halt, 'Aktien är pausad. Kursen har ändrats så mycket att den måste kontrolleras, till exempel efter en split.');
   const side = a.side === 'sell' ? 'sell' : 'buy', n = int(a.qty, 1, 1e8, 'Antalet'), lim = a.price ? Number(a.price) : null, k = key(a.sym); need(lim === null || (lim > 0 && lim < 1e6), 'Ogiltig kurs.'); let h = 'p:' + p.id; if (a.as) { const c = co(W, p, { cid: a.as }, 'bank'); need(c.form === 'AB', 'Bara aktiebolag kan äga aktier i spelet.'); h = 'c:' + c.id; }
   need(W.se.orders.filter(o => o.h === h).length < 20, 'Max tjugo väntande ordrar.'); const o = { id: nid(W, 'o'), h, sym: a.sym, side, n, lim, ts: W.now || Date.now(), res: 0, cost: 0 }, T = H(W, h);
-  if (side === 'buy') { const r = Math.ceil(n * (lim ?? q.px * 1.06) * (1 + FEE)) + 5; if (h[0] === 'p') { need(p.cash >= r, `Du behöver ${kr(r)}. Vi reserverar lite mer än kursen eftersom köpet görs till nästa kurs.`); p.cash -= r; o.res = r; } else need(K.avail(T) >= r, 'Företaget har inte pengarna.'); }
+  if (side === 'buy') { const r = Math.ceil(n * (lim ?? q.px * 1.1) * (1 + FEE)) + 5; if (h[0] === 'p') { need(p.cash >= r, `Du behöver ${kr(r)}. Vi reserverar lite mer än kursen eftersom köpet görs till nästa kurs.`); p.cash -= r; o.res = r; } else need(K.avail(T) >= r, 'Företaget har inte pengarna.'); }
   else { const x = T.holdings[k], pend = W.se.orders.filter(y => y.h === h && y.sym === a.sym && y.side === 'sell' && h[0] === 'c').reduce((s, y) => s + y.n, 0); need((x?.q || 0) - pend >= n, 'Du äger inte så många aktier.'); if (h[0] === 'p') { o.cost = R(x.cost * n / x.q); x.cost -= o.cost; x.q -= n; if (!x.q) delete T.holdings[k]; } }
   W.se.orders.push(o); return { open: isOpen(o.ts) };
 };
@@ -35,4 +35,10 @@ function fill(W, o, px) {
 export function applyQuotes(W, quotes, src, at) {
   init(W); let n = 0; for (const x of quotes) { if (!own(REAL, x.sym) || !(x.px > 0) || !(x.px < 1e6) || !(x.ts > 0) || x.ts > at + 120000) continue; const q = W.se.q[x.sym]; if (q && x.ts <= q.ts) continue; const r = q ? x.px / q.px : 1, halt = !!(q && !q.halt && (r < .55 || r > 1.8)); W.se.q[x.sym] = { px: x.px, prev: x.prev > 0 ? x.prev : !q ? x.px : day(x.ts) === day(q.ts) ? q.prev : q.px, ts: x.ts, ...(halt || q?.halt ? { halt: 1 } : {}) }; (W.se.h[x.sym] ||= []).push(x.px); if (W.se.h[x.sym].length > 90) W.se.h[x.sym].shift(); n++; if (halt || q?.halt) continue; for (const o of W.se.orders.filter(o => o.sym === x.sym && x.ts > o.ts)) if (o.lim === null || (o.side === 'buy' ? x.px * (1 + SPR) <= o.lim : x.px * (1 - SPR) >= o.lim)) fill(W, o, x.px); }
   W.se.at = at; W.se.src = src; W.se.err = null; return n;
+}
+
+// Ägaren lägger in dagens stängningskurser från Nasdaqs dagsfil. Ordrar som lades före sista avslutet avgörs på den kursen.
+export function manualQuotes(W, list, now) {
+  need(W.mode === 'LIVE', 'Går bara i LIVE.'); need(Array.isArray(list) && list.length <= 60, 'Filen kunde inte läsas.'); const ok = list.filter(x => x && own(REAL, x.sym) && Number.isFinite(x.px) && x.px > 0 && x.px < 1e6 && Number.isFinite(x.ts) && x.ts <= now && x.ts > now - 10 * 864e5).map(x => ({ sym: x.sym, px: x.px, ts: x.ts }));
+  need(ok.length >= 20, 'Filen saknar kurser för de flesta bolagen. Välj filen för en dag då börsen var öppen, högst tio dagar gammal.'); const before = init(W).orders.length, n = applyQuotes(W, ok, 'fil', now); need(n, 'De här kurserna är redan inlagda.'); return { n, klara: before - W.se.orders.length, ts: Math.max(...ok.map(x => x.ts)) };
 }

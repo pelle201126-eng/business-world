@@ -9,7 +9,7 @@ import * as Wd from './world.js';
 import * as B from './bots.js';
 import * as Re from './real.js';
 import { VENUES, venueReq, spreadText } from './venues.js';
-export { applyQuotes, REAL, isOpen } from './real.js';
+export { applyQuotes, manualQuotes, REAL, isOpen } from './real.js';
 export { GameError } from './core.js';
 const { R } = K;
 
