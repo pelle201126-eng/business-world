@@ -6,6 +6,6 @@
   "durable_objects": { "bindings": [{ "name": "WORLD", "class_name": "World" }, { "name": "ACCOUNTS", "class_name": "Accounts" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["World", "Accounts"] }],
   // LIVE_OPEN=true öppnar LIVE-världen. QUOTES=off stänger av riktiga kurser.
-  "vars": { "LIVE_OPEN": "true", "QUOTES": "nasdaq", "QUOTES_MINUTES": "5" },
+  "vars": { "LIVE_OPEN": "true", "QUOTES": "nasdaq", "QUOTES_MINUTES": "5", "OWNER_NICK": "Wolf of Strandvägen" },
   "observability": { "enabled": true }
 }

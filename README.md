@@ -40,6 +40,7 @@ Ange din mejladress och skapa sedan kontot i spelet direkt. Mejladresser verifie
 | `ADMIN_EMAIL` | Kontot som får återställa hela demovärlden |
 | `LIVE_OPEN` | `true` öppnar LIVE-världen. Ändras i `wrangler.jsonc` |
 | `QUOTES` | `nasdaq` hämtar riktiga kurser, `off` stänger av |
+| `OWNER_NICK` | Spelarnamnet som får lägga in kurser |
 | `QUOTES_MINUTES` | Minuter mellan hämtningarna |
 
 ## DEMO och LIVE
@@ -51,7 +52,13 @@ Båda lägena kör samma spelmotor. Skillnaden ligger i `src/engine/config.js`.
 
 ## Riktiga aktier
 
-I LIVE kan spelare handla 43 svenska aktier för spelpengar. Kurserna kommer från [Nasdaqs öppna avslutsfiler](https://tradereports.nasdaq.com/shares/trade-reports/post-trade) och är 15 minuter fördröjda. En order görs på den första kursen som har satts *efter* att ordern lades, så att ingen kan utnyttja fördröjningen. Spelet hittar aldrig på kurser för riktiga bolag.
+I LIVE kan spelare handla 43 svenska aktier för spelpengar.
+
+- **Grafer och kurser under dagen** visas med TradingViews inbäddade widgetar, 15 minuter fördröjda. De laddas direkt från TradingView, som därmed ser besökarens IP-adress. Spelet läser inte av dem.
+- **Handeln** avgörs på stängningskursen. Spelets ägare (spelarnamnet i `OWNER_NICK`) hämtar Nasdaqs dagsfil från [Nasdaqs öppna avslutsfiler](https://tradereports.nasdaq.com/shares/trade-reports/post-trade) och väljer den under Aktiemarknad. Filen läses i webbläsaren och bara de 43 kurserna skickas till servern. En order avgörs bara på ett avslut som gjordes *efter* att ordern lades.
+- Servern provar också själv att hämta filerna, men Nasdaq bryter i dag anslutningen från Cloudflare (fel 520).
+
+Spelet hittar aldrig på kurser för riktiga bolag.
 
 Nasdaq tillåter gratis användning som inte är kommersiell. Ska spelet ta betalt eller visa reklam behövs kontakt med dataeurope@nasdaq.com först.
 
